@@ -38,10 +38,10 @@ const indicator = useSlidingIndicator(track, '[aria-checked="true"]', model)
       :aria-checked="model === option.value"
       :class="
         cn(
-          'relative z-10 flex h-10 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold transition-colors',
+          'relative z-10 flex h-11 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold transition-colors',
           model === option.value
             ? cn('text-white', !indicator.ready.value && 'bg-ink-950 shadow-card')
-            : 'text-fg-muted hover:bg-surface hover:text-fg',
+            : 'text-ink-700 hover:bg-surface hover:text-fg',
         )
       "
       @click="model = option.value"
@@ -51,8 +51,8 @@ const indicator = useSlidingIndicator(track, '[aria-checked="true"]', model)
         v-if="option.count !== undefined"
         :class="
           cn(
-            'rounded-full px-1.5 text-xs tabular-nums transition-colors',
-            model === option.value ? 'bg-gold-300 text-ink-950' : 'bg-line text-fg-muted',
+            'rounded-full px-1.5 text-[13px] tabular-nums transition-colors',
+            model === option.value ? 'bg-gold-300 text-ink-950' : 'bg-line text-ink-700',
           )
         "
       >

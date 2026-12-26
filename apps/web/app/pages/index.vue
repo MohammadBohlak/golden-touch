@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Booking, DaySchedule, RecurringSeries } from '~/types/api'
+import type { Booking, DaySchedule, NewStaffEvents, RecurringSeries } from '~/types/api'
 
 definePageMeta({ title: 'الجدول', permission: 'bookings.read' })
 
@@ -10,6 +10,7 @@ const { timezone, today } = useShopTime()
 const { can } = useAuth()
 const settings = useSettingsStore()
 const servicesStore = useServicesStore()
+const toast = useToast()
 // من لا يملك سجل الحجوزات لا يرى ما قبل اليوم
 const minDate = computed(() => (can('bookings.history') ? undefined : today.value))
 
@@ -29,6 +30,24 @@ const day = useApiState((signal, d: string) =>
   $api<DaySchedule>('/bookings/day', { query: { date: d }, signal }),
 )
 const overdue = useApiState((signal) => $api<Booking[]>('/bookings/overdue', { signal }))
+// ما فعله الزبائن بأنفسهم ولم يره هذا الموظف
+const customerEvents = useApiState((signal) =>
+  $api<NewStaffEvents>('/staff-events/new', { signal }),
+)
+const markingSeen = ref(false)
+async function markSeen() {
+  const upTo = lastEventAt(customerEvents.data.value)
+  if (!upTo || markingSeen.value) return
+  markingSeen.value = true
+  try {
+    await $api('/staff-events/seen', { method: 'POST', body: { upTo } })
+    await customerEvents.refresh()
+  } catch (error) {
+    toast.error(toApiError(error).message)
+  } finally {
+    markingSeen.value = false
+  }
+}
 // مشكلات الحجوزات الدورية: عند الفتح وبعد أي تعديل فقط (لا ضمن التحديث الدوري كل دقيقة: الحساب أثقل)
 const recurring = useApiState((signal) =>
   $api<RecurringSeries[]>('/recurring-bookings', { signal }),
@@ -43,7 +62,9 @@ function loadRecurring() {
 function load() {
   void day.execute(date.value)
   if (can('bookings.read')) void overdue.execute()
+  if (can('notifications.receive')) void customerEvents.execute()
 }
+usePushMessages('customer-booking-', load)
 
 onMounted(() => {
   load()
@@ -150,6 +171,14 @@ const unpriced = computed(() =>
       :today="today"
       :days-off="settings.settings?.daysOff"
       :min="minDate"
+    />
+
+    <CustomerBookingsBanner
+      :events="customerEvents.data.value"
+      :timezone="timezone"
+      :busy="markingSeen"
+      @open="openBooking"
+      @seen="markSeen"
     />
 
     <OverdueBanner :bookings="overdue.data.value ?? []" :timezone="timezone" @open="openBooking" />

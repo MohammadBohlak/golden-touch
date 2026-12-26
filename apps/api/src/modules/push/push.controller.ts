@@ -20,6 +20,14 @@ export class PushController {
     return this.push.publicKey()
   }
 
+  /** عدد فقط بلا أسماء: ينبّه المدير في الإعدادات إن فتح الحجز ولا جهاز يصله الإشعار */
+  @Get('devices')
+  @RequirePermissions('settings.update')
+  @ApiOperation({ summary: 'عدد أجهزة الطاقم التي تصلها الإشعارات الآن: { count }' })
+  devices() {
+    return this.push.countDevices()
+  }
+
   @Post('subscriptions')
   @HttpCode(200)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })

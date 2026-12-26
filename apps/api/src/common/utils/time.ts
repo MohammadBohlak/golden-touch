@@ -156,3 +156,16 @@ export function formatTime(date: Date, timeZone: string): string {
     hour12: true,
   }).format(date)
 }
+
+/** «السبت، 26/12، 4:30 م» بتوقيت الصالون: التاريخ مع اليوم كي لا يلتبس بأسبوع آخر */
+export function formatDayTime(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('ar-SY-u-nu-latn', {
+    timeZone,
+    weekday: 'long',
+    day: 'numeric',
+    month: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date)
+}

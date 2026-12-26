@@ -1,7 +1,7 @@
 import webpush from 'web-push'
 import type { AppConfig } from '../../config/app-config'
 import type { PrismaService } from '../../prisma/prisma.service'
-import { PushSenderService } from './push-sender.service'
+import { PushSenderService, SETTLE_DELAYS_MS } from './push-sender.service'
 
 jest.mock('web-push', () => {
   class WebPushError extends Error {
@@ -25,7 +25,11 @@ const TARGET = { endpoint: 'https://fcm.googleapis.com/fcm/send/a', p256dh: 'p',
 const PAYLOAD = { title: 't', body: 'b', tag: 'booking-1' }
 
 function make(withKeys = true) {
-  const prisma = { pushSubscription: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) } }
+  const table = () => ({
+    deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    count: jest.fn().mockResolvedValue(0), // لا اشتراك حديث الإنشاء
+  })
+  const prisma = { pushSubscription: table(), customerPushSubscription: table() }
   const vapid = withKeys
     ? { publicKey: 'pub', privateKey: 'priv', subject: 'https://x.test' }
     : undefined
@@ -49,24 +53,70 @@ describe('PushSenderService', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('يرسل بـ TTL وUrgency high وحمولة JSON', async () => {
+  it('يرسل بـ TTL وUrgency high ومهلة وحمولة JSON', async () => {
     const { service } = make()
     const summary = await service.send([TARGET], PAYLOAD, 600)
     expect(summary).toEqual({ sent: 1, removed: 0, failed: 0 })
     const [sub, body, options] = send.mock.calls[0] as [unknown, string, unknown]
     expect(sub).toEqual({ endpoint: TARGET.endpoint, keys: { p256dh: 'p', auth: 'a' } })
     expect(JSON.parse(body)).toEqual(PAYLOAD)
-    expect(options).toEqual({ TTL: 600, urgency: 'high' })
+    expect(options).toEqual({ TTL: 600, urgency: 'high', timeout: 10_000 })
   })
 
-  it.each([404, 410])('%i يحذف الاشتراك ولا يعيد المحاولة', async (status) => {
-    const { service, prisma } = make()
-    send.mockRejectedValue(fail(status))
-    const summary = await service.send([TARGET], PAYLOAD, 600)
-    expect(summary).toEqual({ sent: 0, removed: 1, failed: 0 })
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(prisma.pushSubscription.deleteMany).toHaveBeenCalledWith({
-      where: { endpoint: TARGET.endpoint },
+  it.each([404, 410])(
+    '%i يحذف الاشتراك من جدولي الطاقم والزبون ولا يعيد المحاولة',
+    async (status) => {
+      const { service, prisma } = make()
+      send.mockRejectedValue(fail(status))
+      const summary = await service.send([TARGET], PAYLOAD, 600)
+      expect(summary).toEqual({ sent: 0, removed: 1, failed: 0 })
+      expect(send).toHaveBeenCalledTimes(1)
+      for (const table of [prisma.pushSubscription, prisma.customerPushSubscription]) {
+        expect(table.deleteMany).toHaveBeenCalledWith({ where: { endpoint: TARGET.endpoint } })
+      }
+    },
+  )
+
+  describe('اشتراك حديث الإنشاء ترفضه الخدمة مؤقتاً بـ 410', () => {
+    beforeEach(() => jest.useFakeTimers())
+    afterEach(() => jest.useRealTimers())
+    const deleted = (prisma: ReturnType<typeof make>['prisma']) =>
+      [prisma.pushSubscription, prisma.customerPushSubscription].some(
+        (table) => table.deleteMany.mock.calls.length > 0,
+      )
+
+    it.each(['pushSubscription', 'customerPushSubscription'] as const)(
+      'يُعاد إرساله بعد مهلة ولا يُحذف (%s)',
+      async (table) => {
+        const { service, prisma } = make()
+        prisma[table].count.mockResolvedValue(1)
+        send.mockRejectedValueOnce(fail(410)).mockRejectedValueOnce(fail(410))
+        const result = service.send([TARGET], PAYLOAD, 600)
+        await jest.advanceTimersByTimeAsync(SETTLE_DELAYS_MS[0] + SETTLE_DELAYS_MS[1])
+        expect(await result).toEqual({ sent: 1, removed: 0, failed: 0 })
+        expect(send).toHaveBeenCalledTimes(3)
+        expect(deleted(prisma)).toBe(false)
+      },
+    )
+
+    it('يبقى مرفوضاً: يُحصى فاشلاً ويبقى للمرة القادمة', async () => {
+      const { service, prisma } = make()
+      prisma.customerPushSubscription.count.mockResolvedValue(1)
+      send.mockRejectedValue(fail(410))
+      const result = service.send([TARGET], PAYLOAD, 600)
+      await jest.advanceTimersByTimeAsync(20_000)
+      expect(await result).toEqual({ sent: 0, removed: 0, failed: 1 })
+      expect(deleted(prisma)).toBe(false)
+    })
+
+    it('خروج أو إيقاف أثناء المهلة: لا إرسال بعده', async () => {
+      const { service, prisma } = make()
+      prisma.customerPushSubscription.count.mockResolvedValueOnce(1) // ثم 0
+      send.mockRejectedValue(fail(410))
+      const result = service.send([TARGET], PAYLOAD, 600)
+      await jest.advanceTimersByTimeAsync(20_000)
+      await result
+      expect(send).toHaveBeenCalledTimes(1)
     })
   })
 

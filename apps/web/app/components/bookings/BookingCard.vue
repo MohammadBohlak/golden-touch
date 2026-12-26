@@ -33,7 +33,7 @@ const amount = computed(() =>
         cancelled && 'bg-surface/70',
       )
     "
-    :aria-label="`${booking.customer.name}، ${booking.serviceName}، ${formatTimeRange(booking.startAt, booking.endAt, timezone)}، ${meta.label}`"
+    :aria-label="`${booking.customer.name}، ${booking.serviceName}، ${formatTimeRange(booking.startAt, booking.endAt, timezone)}، ${meta.label}${booking.source === 'CUSTOMER' ? '، حجزه الزبون' : ''}`"
     @click="$emit('open', booking)"
   >
     <div
@@ -87,18 +87,30 @@ const amount = computed(() =>
         · {{ formatDuration(booking.durationMinutes) }}
         <template v-if="!showDate"> · حتى {{ formatTime(booking.endAt, timezone) }}</template>
       </p>
-      <p
-        v-if="amount != null"
-        class="text-sm font-bold tabular-nums transition-colors"
-        :class="booking.status === 'COMPLETED' ? 'text-success' : 'text-brand-ink'"
+      <div
+        v-if="amount != null || booking.source === 'CUSTOMER'"
+        class="flex flex-wrap items-center gap-x-3 text-sm"
       >
-        {{ formatMoney(amount) }}
-        <Transition name="fade">
-          <span v-if="booking.status === 'COMPLETED'" class="text-xs font-semibold text-fg-muted"
-            >مدفوع</span
-          >
-        </Transition>
-      </p>
+        <p
+          v-if="amount != null"
+          class="font-bold tabular-nums transition-colors"
+          :class="booking.status === 'COMPLETED' ? 'text-success' : 'text-brand-ink'"
+        >
+          {{ formatMoney(amount) }}
+          <Transition name="fade">
+            <span v-if="booking.status === 'COMPLETED'" class="text-xs font-semibold text-fg-muted"
+              >مدفوع</span
+            >
+          </Transition>
+        </p>
+        <p
+          v-if="booking.source === 'CUSTOMER'"
+          class="flex items-center gap-1 font-semibold text-gold-800"
+        >
+          <AppIcon name="user" :size="14" :stroke-width="2.5" />
+          حجزه الزبون
+        </p>
+      </div>
     </div>
 
     <AppIcon

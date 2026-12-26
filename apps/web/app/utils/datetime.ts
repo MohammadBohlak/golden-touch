@@ -204,6 +204,13 @@ export function formatDateTime(date: Date | string, timeZone = DEFAULT_TZ): stri
   return `${formatDateLong(dateInTz(date, timeZone))} · ${formatTime(date, timeZone)}`
 }
 
+/** "غداً، 4:30 م" أو "السبت 26 كانون الأول، 4:30 م" */
+export function dayTimeLabel(instant: string | Date, timeZone = DEFAULT_TZ, now = new Date()): string {
+  const day = relativeDayLabel(dateInTz(instant, timeZone), dateInTz(now, timeZone))
+  // مسافة غير قابلة للكسر: لا تنزل «ص» وحدها إلى سطر جديد
+  return `${day}، ${formatTime(instant, timeZone).replace(/\s/g, '\u00A0')}`
+}
+
 export function minutesBetween(start: Date | string, end: Date | string): number {
   return Math.round((new Date(end).getTime() - new Date(start).getTime()) / MINUTE_MS)
 }

@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common'
 import { PrismaService } from '../../prisma/prisma.service'
 import { MIN_TTL_SECONDS } from './push-alert.calc'
-import { isAllowedPushEndpoint } from './push-endpoint'
+import { assertAllowedPushEndpoint } from './push-endpoint'
+import { staffRecipients } from './push-recipients'
 import { PushSenderService } from './push-sender.service'
 import type { SubscribeDto } from './dto/push.dto'
 
@@ -27,12 +28,7 @@ export class PushService {
    * (تبديل الحساب على هاتف واحد) ويُحدَّث lastSeenAt — يستدعيه التطبيق عند كل فتح.
    */
   async subscribe(userId: string, dto: SubscribeDto, userAgent: string | undefined) {
-    if (!isAllowedPushEndpoint(dto.endpoint)) {
-      throw new BadRequestException({
-        message: 'عنوان الاشتراك غير مسموح',
-        errors: { endpoint: ['عنوان الاشتراك غير مسموح'] },
-      })
-    }
+    assertAllowedPushEndpoint(dto.endpoint)
     const data = {
       userId,
       p256dh: dto.keys.p256dh,
@@ -64,6 +60,13 @@ export class PushService {
   async unsubscribe(userId: string, endpoint: string) {
     await this.prisma.pushSubscription.deleteMany({ where: { endpoint, userId } })
     return { success: true }
+  }
+
+  /** 0 أيضاً حين لا مفاتيح على الخادم: لا إشعار يصل ولو وُجدت اشتراكات قديمة */
+  async countDevices(): Promise<{ count: number }> {
+    if (!this.sender.enabled) return { count: 0 }
+    const devices = await staffRecipients(this.prisma, 'notifications.receive', new Date())
+    return { count: devices.length }
   }
 
   /** إشعار تجريبي لأجهزة المستخدم الحالي */

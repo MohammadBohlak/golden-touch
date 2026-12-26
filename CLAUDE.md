@@ -23,6 +23,7 @@
 - **المال والسجل (قرار صاحب المشروع — `docs/STAFF_RESTRICTIONS_PLAN.md`):** `finance.read` يتحكم بالأسعار والمبالغ (`price`، `paidAmount`، `revenue`، `totalSpent`…) و`bookings.history` بما قبل بداية اليوم وسجل الزبون. من لا يملكهما **لا تُرسَل له الحقول أصلاً** (المفتاح غائب لا `null`)، عبر `booking.visibility.ts` و`customer.visibility.ts` و`service.visibility.ts`؛ والحجب في الخادم لا في الواجهة وحدها. أي حقل مالي أو تاريخي جديد يمرّ بهذه الدوال. المشرف يؤكّد الحجز بلا مبلغ (يُسجَّل سعر الحجز) ويُرفض أي `price`/`paidAmount` منه. `staff-surface.spec.ts` يثبّت مسارات المشرف بالضبط فيفشل عند إضافة مسار مكشوف.
 - **زبائن (قرار صاحب المشروع):** تعديل بيانات الزبون (`customers.update`) للمدير وحده؛ المشرف يضيف فقط (`customers.create`). **الهاتف غير فريد**: يُطابَق بصيغ `0` و`963` و`+963` و`00963` كرقم واحد (`phoneVariants` في `common/utils/phone.ts`؛ التخزين كما أُدخل). تكراره مع زبون آخر يرجع 409 + `code: 'PHONE_DUPLICATE'` + `data.customers` (الأسماء)، ولا يُحفظ إلا بإعادة الإرسال بـ `confirmDuplicatePhone: true` بعد موافقة المستخدم في `CustomerFormDialog`. التعديل بلا تغيير الهاتف لا ينبّه. الـ migration `20261120000000_customer_phone_shared` تُسقط القيد الفريد وتسحب `customers.update` من المشرف.
 - اختبار e2e للمشرف (`test/staff.e2e-spec.ts`) يعمل بـ Prisma وهمي ويغيّر `DATABASE_URL` إلى عنوان ميت — **لا تجعل اختبارات الكتابة تعمل على قاعدة الإنتاج** (القاعدة حقيقية وفيها بيانات زبائن).
+- **التجربة الحية على `npm run trial`** (`scripts/trial.mjs`): قاعدة محلية في `.trial/` بالمنفذ 5433، والواجهة على 3100، برابط ثابت في السكربت لا من `.env`. لا تُجرَّب الكتابة على قاعدة الصالون.
 - رسائل class-validator بالعربية دائماً.
 - **منع تداخل الحجوزات**: فحص في `BookingsService.assertNoOverlap` + قيد `bookings_no_overlap` (EXCLUDE gist) في migration الأولى. الحالة `CANCELLED` لا تحجز الوقت. لا تحذف القيد.
 - الأوقات UTC في القاعدة؛ "اليوم" وساعات الدوام بتوقيت `ShopSettings.timezone` عبر `common/utils/time.ts`.
@@ -50,10 +51,39 @@
 - **المُرسِل** `modules/push/`: `PushAlertService` (`setInterval` كل 60ث، معطّل في الاختبارات وبـ `PUSH_ALERT_MINUTES=0` وبلا VAPID)، `PushSenderService` (مكتبة `web-push`، لا تكتب التشفير يدوياً)، والمنطق النقي في `push-alert.calc.ts`. السجل أعداد فقط بلا أسماء.
 - **مرة واحدة على الأكثر:** `Booking.startAlertSentAt` يُحجز بـ `updateMany({ where: { id, startAlertSentAt: null, startAt } })` قبل الإرسال (ينجو من نشر متداخل). `BookingsService.update` عند تغيّر `startAt` و`reopen` يصفّرانه. **`toBookingView` يحذفه دائماً** — لا يدخل استجابة API ولا Swagger.
 - **قرار D2:** حجز أُنشئ داخل نافذة الإنذار لا يُشعَر به. بلا مستلمين لا يُحجز الإنذار.
-- **المحتوى بلا مال ولا هاتف ولا سجل** (يصل المشرف أيضاً): مفاتيح الحمولة `title/body/tag` فقط.
+- **المحتوى بلا مال ولا هاتف ولا سجل** (يصل المشرف أيضاً): مفاتيح الحمولة `title/body/tag` و`url` الاختياري (مسار داخلي فقط، و`sw.js` يهمل غيره).
 - **الأمان:** `push-endpoint.ts` يقبل `https` ومضيفي خدمات Push المعروفة فقط (SSRF). المفتاحان `VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY` في Render (`sync: false`) — **تغيير المفتاح الخاص يبطل كل الاشتراكات**. الـ DTO المتداخل يحتاج `@IsObject` مع `@ValidateNested` وإلا صار الجسم الناقص 500 لا 400.
+- **المُرسِل:** مهلة 10 ثوانٍ لكل إرسال، واشتراك عمره أقل من 10 دقائق لا يُحذف عند 404/410 بل يُعاد له (FCM يرفض الاشتراك الجديد ثوانيَ ثم يقبله).
 - **`KeepAliveService` حرج لها:** نوم الخادم يعني ضياع الإشعارات.
 - **الواجهة:** `public/sw.js` (بلا fetch ولا كاش؛ يعرض إشعاراً لكل push دائماً)، و`composables/usePush.ts` (الحالات `off/on/denied/needs-install/unsupported/server-off`؛ `init()` يُستدعى من `layouts/default.vue` عند كل فتح فيجدّد `lastSeenAt` ويعيد الاشتراك إن ضاع)، وقسم `PushSettings` في صفحة الحساب. **تسجيل الخروج** (`useAuth().logout`) يفك اشتراك الجهاز قبل `/auth/logout`. على iPhone يتطلب Web Push إضافة الموقع للشاشة الرئيسية؛ على Poco/Xiaomi يلزم إعداد البطارية (يُعرض في القسم). طلب الإذن أول `await` بعد النقرة (شرط iOS) ومفتاح VAPID يُجلب قبلها.
+
+## بوابة الزبون
+
+الخطة والقرارات في `docs/CUSTOMER_PORTAL_PLAN.md`، والتطبيق على الإنتاج في `docs/CUSTOMER_PORTAL_ROLLOUT.md`. الرابط واحد للجميع (`/`) والموقع يوجّه. الزبون يسجّل من `/book/register` باسمه وهاتفه وكلمة مرور، والمدير أو المشرف (`registrations.review`) يقبل أو يرفض بسبب يراه الزبون. **مغلقة افتراضياً** (`customerPortalEnabled`).
+
+- **الزبون ليس `User`:** جلسته رمز عشوائي في كوكي `customer_token` (httpOnly)، وفي القاعدة بصمته فقط (`customer_sessions`، صف لكل جهاز). تُقرأ في كل طلب فيسري الإيقاف فوراً.
+- **الدخول** صفحة واحدة بحقل «رقم الهاتف» يقبل بريد الطاقم (`utils/login.ts`): البريد إلى `/auth/login` والرقم إلى `/portal/login` (`CustomerLoginService`). لا تفرّق رسالته ولا زمنه ولا حدّه بين رقم مجهول وكلمة خاطئة. من نسيها يسجّل من جديد، والقبول يلغي القديمة، والإيقاف يشمل كل تسجيلات الزبون.
+- **مسار جديد للزبون** يأخذ `@CustomerRoute()` (لا العلامة وحدها)، ويُضاف إلى القائمة الحرفية في `staff-surface.spec.ts`. حقول الرد مختارة صراحةً في `toPortalMe`.
+- **لا يُلمَّح للزائر أن الهاتف مسجّل:** البوابة لا تبحث في `customers` إطلاقاً. المطابقة (`matches`) للمراجِع وحده، وتُعاد لحظة القبول.
+- **الانتقالات** في `TRANSITIONS` (`registration.policy.ts`) وكلها `updateMany` بشرط الحالة: الخاسر 409. القبول وإنشاء الزبون معاملة واحدة.
+- **الإغراق:** حدّ لكل عنوان + سقف 100 طلب معلّق. عنوان الزائر من `event.context.clientIp` (`server/middleware/client-ip.ts`) ويُرسَل في التمرير **وفي طلبات SSR**. لا تثق بـ `X-Forwarded-For` الوارد.
+- **بيانات البوابة من المتصفح وحده** (`usePortal`)، لا SSR. و401 في مسارات `portal/` لا يوجّه إلى `/login`.
+- **إشعار النتيجة** (`CustomerPushService`): اشتراك واحد لكل جهاز، يُحذف بالخروج والإيقاف. للمتصفح اشتراك واحد يتشاركه الطاقم والزبون (`utils/push-browser.ts`)، فلا تلغِه من جهة الزبون.
+- `test/portal.e2e-spec.ts` بـ Prisma وهمي يرمي عند أي جدول غير معرَّف. يُشغَّل مع `staff` بالاسم من `apps/api`: `npx jest --config ./test/jest-e2e.json --runInBand portal staff` (**لا** `npm run test:e2e`: يشمل اختباراً يكتب على الإنتاج).
+
+## حجز الزبون
+
+الخطة والقرارات في `docs/CUSTOMER_BOOKING_PLAN.md` (D3–D6)، ويُنشر مع البوابة. الزبون المقبول يحجز لنفسه من `/book` فيُؤكَّد فوراً ويُشعَر الطاقم. **مغلق افتراضياً** (`customerBookingEnabled`، مستقل عن مفتاح التسجيل).
+
+- **القواعد** في `portal/booking.policy.ts` (نقي): قبل الموعد بساعة على الأقل، وحتى 14 يوماً، وموعدان قادمان، و5 حجوزات في 24 ساعة، والإلغاء حتى ساعتين قبله ولما حجزه بنفسه فقط. لا تكرّر رقماً منها في الواجهة: الخادم يرسل `canCancel` و`blocked` و`cancelLeadMinutes`.
+- **مسارات الحجز** بـ `@ApprovedCustomerRoute(limit, ttl)`: زبون مقبول، وحدّ محاولات لحسابه. الزبون من الجلسة، والسعر والمدة من الخدمة، والوقت مما تعرضه `availability` بالضبط. موعد غيره 404.
+- **الرد** حقول مختارة في `toPortalBooking`: بلا سعر ولا ملاحظات ولا سبب إلغاء، ولا أي شيء عن حجوزات غيره. `clientRequestId` داخلي (يمنع التكرار)، و`toBookingView` يحذفه دائماً. `source` هو ما يميّز حجز الزبون.
+- **قفل صف الزبون** `FOR NO KEY UPDATE` في أول المعاملة: `FOR UPDATE` يوقف الطاقم حين يسجّل لنفس الزبون.
+- **إشعار الطاقم** `modules/staff-events/`: الحدث يُسجَّل **داخل معاملة الحجز** (`record(tx, …)`)، ثم `void eventPush.run()`. مصدر واحد لإشعار الهاتف وشريط `CustomerBookingsBanner`، و`User.eventsSeenAt` لكل موظف وحده.
+- **إشعار الزبون** `modules/customer-notices/`: **أي مسار جديد يلغي موعداً أو ينقله أو يحذفه يستدعي `CustomerNoticesService.bookingChanged` بالحال السابق بعد نجاح الحفظ** (وللسلسلة `seriesBefore` ثم `seriesChanged`). ينتظر 10 ثوانٍ ويرسل الأثر الصافي، فلا يصل ما تُراجع عنه. وفعل الزبون نفسه يستدعي `forget`.
+- **الواجهة:** المنطق النقي في `utils/portal-booking.ts` و`utils/staff-events.ts`، والحالة في `usePortalBooking`. خطوات الحجز طبقات رجوع عبر `useStepBack`. الصفحة المفتوحة تتحدّث عند وصول إشعار بـ `usePushMessages(بداية الوسم)`: `customer-booking-` للطاقم و`my-booking-` للزبون.
+- `GET /push/devices` (‏`settings.update`) عدد أجهزة الطاقم التي تصلها الإشعارات، لتنبيه الإعدادات.
+- **التطبيق على الإنتاج** بـ `scripts/customer-portal-rollout.mjs` وحده (الـ migrationان معاً في معاملة) **قبل** دفع الكود.
 
 ## الواجهة
 
@@ -63,6 +93,7 @@
 - الألوان من الأسماء الدلالية في `assets/css/main.css` (`canvas`, `surface`, `fg`, `fg-muted`, `line`, `gold-*`, `ink-*`) — لا قيم hex داخل المكوّنات.
 - كل مكوّن UI يقبل `class` ويدمجها عبر `cn()`.
 - **حالة الحوارات محلية في الصفحة** وليست في الـ store.
+- **SSR:** في الـ middleware والـ plugins استدعِ المخازن وما يستعملها (`useXStore`، `usePermission`) **قبل أول `await`**؛ بعده تُقرأ حالة طلب آخر متزامن أو يقع 500.
 - **زر الرجوع (موبايل):** كل حوار/ورقة/تراكب يمرّ عبر `AppModal` فقط (لا حوارات مخصّصة) — فيصير تلقائياً طبقة في سجل المتصفح (`utils/back-stack.ts`): الرجوع يغلقه ولا يغادر الصفحة، وبالرجوع من أول صفحة يظهر `ExitConfirmDialog`. أي تراكب جديد خارج `AppModal` يجب أن يستعمل `openBackLayer()` ويستدعي `release()` عند إغلاقه. لا تلمس `history.pushState/back` يدوياً، والتنقل البرمجي (`navigateTo`) آمن أثناء وجود حوارات (الحارس `prepareNavigation`). اختبار: `tests/back-stack.test.ts`.
 - النماذج: vee-validate + yup، مع `FormField` (يعرض الخطأ بعد اللمس). الحقول الرقمية/المالية تقبل الأرقام العربية (`parseInteger`).
 - الصفحات تعلن صلاحيتها بـ `definePageMeta({ permission })`؛ القوائم من `config/navigation.ts`؛ الأزرار بـ `v-perm` أو `usePermission().has`.

@@ -3,11 +3,10 @@
  * الكوكي httpOnly يعمل بلا CORS، وعنوان الـ API يُقرأ وقت التشغيل من runtimeConfig.
  */
 export default defineEventHandler((event) => {
-  const { apiBaseUrl } = useRuntimeConfig(event)
-  const target = new URL(event.path, apiBaseUrl)
-  const clientIp = getRequestIP(event, { xForwardedFor: true })
+  const target = new URL(event.path, useRuntimeConfig(event).apiBaseUrl)
 
   return proxyRequest(event, target.toString(), {
-    headers: clientIp ? { 'x-forwarded-for': clientIp } : undefined,
+    // تُكتب دائماً: وإلا مرّت القيمة التي أرسلها الزائر كما هي (انظر server/middleware/client-ip.ts)
+    headers: { 'x-forwarded-for': event.context.clientIp },
   })
 })

@@ -10,11 +10,14 @@ import { AuthModule } from './modules/auth/auth.module'
 import { BookingsModule } from './modules/bookings/bookings.module'
 import { CustomersModule } from './modules/customers/customers.module'
 import { HealthModule } from './modules/health/health.module'
+import { PortalModule } from './modules/portal/portal.module'
 import { PushModule } from './modules/push/push.module'
+import { RegistrationsModule } from './modules/registrations/registrations.module'
 import { RecurringModule } from './modules/recurring/recurring.module'
 import { RolesModule } from './modules/roles/roles.module'
 import { ServicesModule } from './modules/services/services.module'
 import { SettingsModule } from './modules/settings/settings.module'
+import { StaffEventsModule } from './modules/staff-events/staff-events.module'
 import { StatsModule } from './modules/stats/stats.module'
 import { UsersModule } from './modules/users/users.module'
 import { PrismaModule } from './prisma/prisma.module'
@@ -36,6 +39,9 @@ import { PrismaModule } from './prisma/prisma.module'
     RecurringModule,
     StatsModule,
     PushModule,
+    PortalModule,
+    RegistrationsModule,
+    StaffEventsModule,
   ],
   providers: [
     // الترتيب مهم: التحديد ← المصادقة ← الصلاحيات

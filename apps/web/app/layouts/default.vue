@@ -5,13 +5,32 @@ const route = useRoute()
 const settings = useSettingsStore()
 const { can } = useAuth()
 const push = usePush()
+const { refresh: refreshPending } = usePendingRegistrations()
+
+// شارة طلبات التسجيل: كل دقيقة والتطبيق ظاهر، وفور العودة إليه
+let pendingTimer: ReturnType<typeof setInterval> | undefined
+const pollPending = () => {
+  if (document.visibilityState === 'visible') void refreshPending()
+}
 
 // الإعدادات (المنطقة الزمنية + الدوام) تلزم كل الصفحات — تُحمّل مرة واحدة
 onMounted(() => {
   settings.ensure().catch(() => {})
   // إشعارات المواعيد: تجديد الاشتراك (lastSeenAt) أو إعادته إن ضاع، عند كل فتح للتطبيق
   if (can('notifications.receive')) void push.init()
+  void refreshPending()
+  if (can('registrations.review')) {
+    pendingTimer = setInterval(pollPending, 60_000)
+    document.addEventListener('visibilitychange', pollPending)
+  }
 })
+onBeforeUnmount(() => {
+  clearInterval(pendingTimer)
+  document.removeEventListener('visibilitychange', pollPending)
+})
+
+// وصل إشعار طلب تسجيل والتطبيق مفتوح: الشارة تتحدّث فوراً
+usePushMessages('registrations', () => void refreshPending())
 
 useHead({ title: () => (route.meta.title as string | undefined) ?? 'الجدول' })
 </script>

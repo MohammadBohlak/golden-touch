@@ -38,18 +38,18 @@ export function historyCutoff(now: Date, timezone: string): Date {
 /** الحجز كما يُرسَل للعميل: الحقلان الماليان غائبان تماماً عمّن لا يملك finance.read */
 export type BookingView = Omit<
   BookingWithRelations,
-  'price' | 'paidAmount' | 'startAlertSentAt'
+  'price' | 'paidAmount' | 'startAlertSentAt' | 'clientRequestId'
 > & {
   price?: number
   paidAmount?: number | null
 }
 
 /**
- * `startAlertSentAt` حالة داخلية لمُرسِل الإشعارات: تُحذف دائماً كي لا تدخل استجابات الـ API
- * (العقد في Swagger لا يحتويها) — docs/PUSH_NOTIFICATIONS_PLAN.md §5.1.
+ * حقلان داخليان يُحذفان دائماً كي لا يدخلا استجابات الـ API ولا العقد: `startAlertSentAt` لمُرسِل
+ * الإشعارات (docs/PUSH_NOTIFICATIONS_PLAN.md §5.1)، و`clientRequestId` لمنع تكرار حجز الزبون.
  */
 export function toBookingView(booking: BookingWithRelations, caps: BookingCaps): BookingView {
-  const { startAlertSentAt: _alert, ...visible } = booking
+  const { startAlertSentAt: _alert, clientRequestId: _request, ...visible } = booking
   if (caps.finance) return visible
   const { price: _price, paidAmount: _paidAmount, ...rest } = visible
   return rest

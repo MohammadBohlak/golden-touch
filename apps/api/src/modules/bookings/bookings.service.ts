@@ -13,8 +13,15 @@ import { matchingIds, matchingValues } from '../../common/utils/name-search'
 import { normalizePhone, phoneSearchFilters, phoneVariants } from '../../common/utils/phone'
 import { addDays, addMinutes, dayRangeUtc, formatTime, toDateString } from '../../common/utils/time'
 import { PrismaService } from '../../prisma/prisma.service'
+import { CustomerNoticesService } from '../customer-notices/customer-notices.service'
 import { SettingsService } from '../settings/settings.service'
-import { BLOCKING_STATUSES, bookingInclude, BookingWithRelations } from './booking.mapper'
+import {
+  blockingIn,
+  bookingInclude,
+  bookingSnapshot,
+  BookingWithRelations,
+  findBusy,
+} from './booking.mapper'
 import {
   assertCanReopen,
   BookingCaps,
@@ -57,6 +64,7 @@ export class BookingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly notices: CustomerNoticesService,
   ) {}
 
   /** نطاق رؤية المستخدم: من لا يملك bookings.history لا يرى ما قبل بداية اليوم (بتوقيت الصالون) */
@@ -126,16 +134,7 @@ export class BookingsService {
     duration ??= settings.slotMinutes
 
     const window = shopWindow(query.date, settings)
-    const busy = await this.prisma.booking.findMany({
-      where: {
-        status: { in: [...BLOCKING_STATUSES] },
-        startAt: { lt: window.end },
-        endAt: { gt: window.start },
-        ...(query.excludeId ? { id: { not: query.excludeId } } : {}),
-      },
-      select: { id: true, startAt: true, endAt: true },
-      orderBy: { startAt: 'asc' },
-    })
+    const busy = await findBusy(this.prisma, window, query.excludeId)
 
     return {
       date: query.date,
@@ -146,7 +145,7 @@ export class BookingsService {
       window: { start: window.start, end: window.end },
       slots: computeSlots({
         window,
-        busy: busy.map((b) => ({ id: b.id, start: b.startAt, end: b.endAt })),
+        busy,
         durationMinutes: duration,
         stepMinutes: settings.slotMinutes,
         now: new Date(),
@@ -234,22 +233,16 @@ export class BookingsService {
     })
     if (!service) throw new NotFoundException('الخدمة غير موجودة')
 
-    const durationMinutes = dto.durationMinutes ?? service.durationMinutes
-    const endAt = addMinutes(startAt, durationMinutes)
+    const snapshot = bookingSnapshot(service, startAt, dto)
 
     const created = await this.guardOverlap(() =>
       this.prisma.$transaction(async (tx) => {
-        await this.assertNoOverlap(tx, { start: startAt, end: endAt }, timezone)
+        await this.assertNoOverlap(tx, { start: startAt, end: snapshot.endAt }, timezone)
         const customerId = await this.resolveCustomer(tx, dto)
         return tx.booking.create({
           data: {
+            ...snapshot,
             customerId,
-            serviceId: service.id,
-            serviceName: service.name,
-            price: dto.price ?? service.price,
-            durationMinutes,
-            startAt,
-            endAt,
             notes: dto.notes || null,
             createdById: actor.id,
           },
@@ -321,6 +314,7 @@ export class BookingsService {
         return tx.booking.update({ where: { id }, data, include: bookingInclude })
       }),
     )
+    if (data.startAt || data.customerId) this.notices.bookingChanged(booking)
     return toBookingView(updated, caps)
   }
 
@@ -373,6 +367,7 @@ export class BookingsService {
       },
       include: bookingInclude,
     })
+    this.notices.bookingChanged(booking)
     return toBookingView(cancelled, scope.caps)
   }
 
@@ -407,6 +402,7 @@ export class BookingsService {
         })
       }),
     )
+    this.notices.bookingChanged(booking)
     return toBookingView(reopened, scope.caps)
   }
 
@@ -441,7 +437,7 @@ export class BookingsService {
       )
       if (blocked) throw new ConflictException(MSG_RECURRING_DELETE)
     }
-    await this.prisma.booking.delete({ where: { id } })
+    this.notices.bookingChanged(await this.prisma.booking.delete({ where: { id } }))
     return { success: true }
   }
 
@@ -449,12 +445,7 @@ export class BookingsService {
 
   private async assertNoOverlap(tx: Tx, range: Interval, timezone: string, excludeId?: string) {
     const conflict = await tx.booking.findFirst({
-      where: {
-        status: { in: [...BLOCKING_STATUSES] },
-        startAt: { lt: range.end },
-        endAt: { gt: range.start },
-        ...(excludeId ? { id: { not: excludeId } } : {}),
-      },
+      where: blockingIn(range, excludeId),
       include: { customer: { select: { name: true } } },
       orderBy: { startAt: 'asc' },
     })

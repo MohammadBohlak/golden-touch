@@ -16,6 +16,7 @@
     "dev:api": "npm run start:dev -w @golden-touch/api",
     "build": "npm run build -w @golden-touch/api && npm run build -w @golden-touch/web",
     "start": "node scripts/start-prod.mjs",
+    "trial": "node scripts/trial.mjs",
     "lint": "npm run lint -w @golden-touch/api && npm run lint -w @golden-touch/web",
     "test": "npm run test -w @golden-touch/api && npm run test -w @golden-touch/web",
     "test:e2e": "npm run test:e2e -w @golden-touch/api",

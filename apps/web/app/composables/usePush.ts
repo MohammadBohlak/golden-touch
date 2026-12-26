@@ -1,5 +1,6 @@
 import type { PushPublicKey, PushTestResult } from '~/types/api'
-import { platformOf, pushSupport, urlBase64ToUint8Array, type PushPlatform } from '~/utils/push'
+import { platformOf, type PushPlatform } from '~/utils/push'
+import { browserPushSupport, currentSubscription, subscribeBrowser } from '~/utils/push-browser'
 
 /**
  * حالة إشعارات المواعيد على هذا الجهاز (docs/PUSH_NOTIFICATIONS_PLAN.md §5.4).
@@ -25,11 +26,6 @@ export function usePush() {
   /** مفتاح VAPID العام: يُجلب قبل نقرة التفعيل لأن iPhone يشترط طلب الإذن مباشرة من النقرة */
   const publicKey = useState<string | null>('push-key', () => null)
 
-  async function registration(): Promise<ServiceWorkerRegistration> {
-    await navigator.serviceWorker.register('/sw.js')
-    return navigator.serviceWorker.ready
-  }
-
   /** null = الخادم بلا مفاتيح (503) أو فشل الجلب */
   async function loadKey(): Promise<string | null> {
     if (publicKey.value) return publicKey.value
@@ -42,29 +38,9 @@ export function usePush() {
     return publicKey.value
   }
 
-  /** الاشتراك المحلي مرتبط بمفتاح VAPID؛ تغيّر المفتاح على الخادم يلزمه اشتراك جديد */
-  function sameKey(sub: PushSubscription, key: Uint8Array): boolean {
-    const current = sub.options.applicationServerKey
-    if (!current) return false
-    const bytes = new Uint8Array(current)
-    return bytes.length === key.length && bytes.every((b, i) => b === key[i])
-  }
-
-  async function ensureSubscription(
-    reg: ServiceWorkerRegistration,
-    key: string,
-  ): Promise<PushSubscription> {
-    const bytes = urlBase64ToUint8Array(key)
-    const existing = await reg.pushManager.getSubscription()
-    if (existing && sameKey(existing, bytes)) return existing
-    await existing?.unsubscribe()
-    return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes })
-  }
-
   /** يسجّل الجهاز على الخادم (upsert) ويحدّث lastSeenAt */
-  async function register(sub: PushSubscription): Promise<void> {
-    const { endpoint, keys } = sub.toJSON()
-    await $api('/push/subscriptions', { method: 'POST', body: { endpoint, keys } })
+  async function register(key: string): Promise<void> {
+    await $api('/push/subscriptions', { method: 'POST', body: await subscribeBrowser(key) })
   }
 
   /**
@@ -79,15 +55,7 @@ export function usePush() {
 
   async function runInit(): Promise<void> {
     platform.value = platformOf(navigator.userAgent, navigator.maxTouchPoints)
-    const support = pushSupport({
-      hasServiceWorker: 'serviceWorker' in navigator,
-      hasPushManager: 'PushManager' in window,
-      hasNotification: 'Notification' in window,
-      isIos: platform.value === 'ios',
-      isStandalone:
-        window.matchMedia('(display-mode: standalone)').matches ||
-        (navigator as Navigator & { standalone?: boolean }).standalone === true,
-    })
+    const support = browserPushSupport()
     if (support !== 'ok') {
       state.value = support
       return
@@ -103,7 +71,7 @@ export function usePush() {
     try {
       const key = await loadKey()
       if (!key) return // server-off (loadKey ضبطها) أو شبكة: تبقى الحالة السابقة
-      await register(await ensureSubscription(await registration(), key))
+      await register(key)
       state.value = 'on'
     } catch {
       // فشل صامت عند فتح التطبيق؛ الإذن ممنوح فنعرض «مفعّلة» ويعاد الاشتراك في الفتح التالي
@@ -122,7 +90,7 @@ export function usePush() {
         state.value = permission === 'denied' ? 'denied' : 'off'
         return
       }
-      await register(await ensureSubscription(await registration(), key))
+      await register(key)
       state.value = 'on'
       toast.success('تم تفعيل الإشعارات')
     } catch (error) {
@@ -163,10 +131,7 @@ export function usePush() {
 
   /** يحذف اشتراك هذا الجهاز من الخادم ثم من المتصفح */
   async function release(timeout?: number): Promise<void> {
-    if (!('serviceWorker' in navigator)) return
-    const sub = await (
-      await navigator.serviceWorker.getRegistration('/')
-    )?.pushManager.getSubscription()
+    const sub = await currentSubscription()
     if (!sub) return
     await $api('/push/subscriptions', {
       method: 'DELETE',

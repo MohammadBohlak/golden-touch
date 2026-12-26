@@ -31,6 +31,7 @@ describe('قوائم التنقل حسب الدور', () => {
       'bookings',
       'stats',
       'customers',
+      'registrations',
       'recurring',
       'services',
       'users',
@@ -39,6 +40,7 @@ describe('قوائم التنقل حسب الدور', () => {
     assert.deepEqual(keys(ALL_PERMISSIONS, 'bottom'), ['schedule', 'bookings', 'stats'])
     assert.deepEqual(keys(ALL_PERMISSIONS, 'more'), [
       'customers',
+      'registrations',
       'recurring',
       'services',
       'users',
@@ -47,15 +49,21 @@ describe('قوائم التنقل حسب الدور', () => {
     ])
   })
 
-  it('المشرف: الجدول والحجوزات والزبائن والحجوزات الدورية وحسابي — لا إحصائيات ولا خدمات', () => {
+  it('المشرف: الجدول والحجوزات والزبائن وطلبات التسجيل والحجوزات الدورية وحسابي — لا إحصائيات ولا خدمات', () => {
     assert.deepEqual(keys(STAFF_PERMISSIONS, 'sidebar'), [
       'schedule',
       'bookings',
       'customers',
+      'registrations',
       'recurring',
     ])
     assert.deepEqual(keys(STAFF_PERMISSIONS, 'bottom'), ['schedule', 'bookings'])
-    assert.deepEqual(keys(STAFF_PERMISSIONS, 'more'), ['customers', 'recurring', 'account'])
+    assert.deepEqual(keys(STAFF_PERMISSIONS, 'more'), [
+      'customers',
+      'registrations',
+      'recurring',
+      'account',
+    ])
   })
 
   it('المشرف لا يرى زر الإحصائيات ولا الخدمات في أي موضع', () => {

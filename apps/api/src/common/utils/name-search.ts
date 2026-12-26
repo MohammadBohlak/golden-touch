@@ -12,6 +12,7 @@ type RawClient = { $queryRaw: <T>(query: Prisma.Sql) => Promise<T> }
 /** معرّفات الأعمدة ثابتة من الكود (لا تأتي من المستخدم أبداً) */
 const IDENTIFIERS = {
   customers: { table: '"customers"', column: '"name"' },
+  registrations: { table: '"customer_registrations"', column: '"name"' },
   bookingServiceName: { table: '"bookings"', column: '"serviceName"' },
 } as const
 export type SearchTarget = keyof typeof IDENTIFIERS
@@ -24,7 +25,7 @@ export function normalizedColumn(column: Prisma.Sql): Prisma.Sql {
 /** معرّفات صفوف عمودها يحوي الاستعلام بعد التوحيد (فارغ إن كان الاستعلام فارغاً) */
 export async function matchingIds(
   db: RawClient,
-  target: 'customers',
+  target: 'customers' | 'registrations',
   search: string,
 ): Promise<string[]> {
   const q = normalizeArabic(search)

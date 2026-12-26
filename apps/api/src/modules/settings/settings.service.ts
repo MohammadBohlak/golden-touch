@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import type { ShopSettings } from '@prisma/client'
+import { normalizePhone } from '../../common/utils/phone'
 import { isValidTimeZone, toDateString } from '../../common/utils/time'
 import { PrismaService } from '../../prisma/prisma.service'
 import { UpdateSettingsDto } from './dto/update-settings.dto'
@@ -47,6 +48,10 @@ export class SettingsService {
         slotMinutes: dto.slotMinutes,
         timezone: dto.timezone,
         daysOff: dto.daysOff ? [...dto.daysOff].sort() : undefined,
+        customerPortalEnabled: dto.customerPortalEnabled,
+        customerBookingEnabled: dto.customerBookingEnabled,
+        portalWhatsapp:
+          dto.portalWhatsapp === undefined ? undefined : normalizePhone(dto.portalWhatsapp),
       },
     })
     return this.toDto(settings)

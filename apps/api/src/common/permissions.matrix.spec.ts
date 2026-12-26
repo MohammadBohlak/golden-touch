@@ -18,6 +18,7 @@ const STAFF_MUST_HAVE = [
   'notifications.receive', // إشعارات المواعيد للمشرف — بلا مال (docs/PUSH_NOTIFICATIONS_PLAN.md D1)
   'recurring.manage', // الحجوزات الدورية — بلا مال ولا ماضٍ (docs/RECURRING_BOOKINGS_PLAN.md)
   'recurring.read',
+  'registrations.review', // طلبات تسجيل الزبائن — المشرف والمدير (docs/CUSTOMER_PORTAL_PLAN.md D1)
   'services.read',
   'settings.read',
 ]

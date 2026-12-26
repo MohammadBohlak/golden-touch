@@ -21,7 +21,7 @@ useHead({ title: () => (route.meta.title as string | undefined) ?? 'تسجيل �
         class="mx-auto h-auto w-44 drop-shadow-[0_10px_30px_rgba(227,193,119,0.25)]"
       />
       <p class="mt-4 text-2xl font-extrabold tracking-wide text-gold-300" dir="ltr">Golden Touch</p>
-      <p class="mt-1 text-sm text-ink-300">اللمسة الذهبية · إدارة المواعيد</p>
+      <p class="mt-1 text-sm text-ink-300">اللمسة الذهبية · حجز المواعيد</p>
     </div>
 
     <main id="main" class="relative z-10 -mt-12 flex flex-1 justify-center px-4 pb-10">

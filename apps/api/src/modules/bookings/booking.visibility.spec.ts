@@ -79,6 +79,14 @@ describe('toBookingView', () => {
     expect(toBookingView(withAlert, STAFF)).not.toHaveProperty('startAlertSentAt')
   })
 
+  it('clientRequestId لا يظهر لأي دور، وsource يظهر للجميع', () => {
+    const own = booking({ source: 'CUSTOMER', clientRequestId: 'r1' })
+    for (const caps of [ADMIN, STAFF]) {
+      expect(toBookingView(own, caps)).not.toHaveProperty('clientRequestId')
+      expect(toBookingView(own, caps).source).toBe('CUSTOMER')
+    }
+  })
+
   it('لا يعدّل الكائن الأصلي', () => {
     const original = booking()
     toBookingView(original, STAFF)

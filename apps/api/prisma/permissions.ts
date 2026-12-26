@@ -30,6 +30,7 @@ export const PERMISSIONS: Array<[key: string, description: string]> = [
   ['recurring.read', 'عرض الحجوزات الدورية'],
   ['recurring.manage', 'إنشاء الحجوزات الدورية وتعديلها وإيقافها'],
   ['notifications.receive', 'استقبال إشعارات الحجوزات قبل موعدها'],
+  ['registrations.review', 'مراجعة طلبات تسجيل الزبائن'],
   ['stats.read', 'عرض الإحصائيات'],
   ['settings.read', 'عرض إعدادات الصالون'],
   ['settings.update', 'تعديل إعدادات الصالون'],
@@ -53,5 +54,6 @@ export const STAFF_PERMISSIONS: string[] = [
   'recurring.read', // لا مال ولا ماضٍ في الـ API الدوري (docs/RECURRING_BOOKINGS_PLAN.md D11, D12)
   'recurring.manage',
   'notifications.receive', // إشعار «موعد بعد 15 دقيقة»: اسم وخدمة ووقت فقط، بلا مال ولا سجل (docs/PUSH_NOTIFICATIONS_PLAN.md D1)
+  'registrations.review', // قبول طلب تسجيل أو رفضه (docs/CUSTOMER_PORTAL_PLAN.md D1) — اسم وهاتف فقط
   'settings.read',
 ]

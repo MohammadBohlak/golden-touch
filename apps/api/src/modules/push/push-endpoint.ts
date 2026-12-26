@@ -1,3 +1,5 @@
+import { BadRequestException } from '@nestjs/common'
+
 /**
  * حماية SSRF: الخادم يرسل POST إلى عنوان يقدّمه المستخدم (endpoint الاشتراك)، فنقبل
  * `https` ومضيفاً من خدمات Push المعروفة فقط — docs/PUSH_NOTIFICATIONS_PLAN.md §5.3.
@@ -21,4 +23,13 @@ export function isAllowedPushEndpoint(value: string): boolean {
   return ALLOWED_HOSTS.some((allowed) =>
     typeof allowed === 'string' ? host === allowed : allowed.test(host),
   )
+}
+
+/** 400 برسالة حقل. يُستدعى قبل حفظ أي اشتراك: للطاقم وللزبون */
+export function assertAllowedPushEndpoint(endpoint: string): void {
+  if (isAllowedPushEndpoint(endpoint)) return
+  throw new BadRequestException({
+    message: 'عنوان الاشتراك غير مسموح',
+    errors: { endpoint: ['عنوان الاشتراك غير مسموح'] },
+  })
 }

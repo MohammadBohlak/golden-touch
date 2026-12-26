@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { BookingStatus } from '@prisma/client'
 import type { AuthUser } from '../../common/types/auth-user'
 import type { PrismaService } from '../../prisma/prisma.service'
+import type { CustomerNoticesService } from '../customer-notices/customer-notices.service'
 import type { SettingsService } from '../settings/settings.service'
 import { RecurringBookingsService } from './recurring-bookings.service'
 import type { RecurringService } from './recurring.service'
@@ -108,6 +109,7 @@ function setup(opts: { series?: unknown; ctx?: unknown } = {}) {
     prisma as unknown as PrismaService,
     settings as unknown as SettingsService,
     engine as unknown as RecurringService,
+    { seriesBefore: jest.fn(), seriesChanged: jest.fn() } as unknown as CustomerNoticesService,
   )
   return { service, prisma, engine }
 }

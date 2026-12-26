@@ -18,6 +18,7 @@ import {
   needsCompletedAggregate,
 } from './customer.visibility'
 import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto'
+import { phoneDuplicateError } from './phone-owners'
 
 @Injectable()
 export class CustomersService {
@@ -186,17 +187,15 @@ export class CustomersService {
   private async assertPhoneUnshared(phone: string | null, excludeId?: string) {
     if (!phone) return
     const owners = await this.prisma.customer.findMany({
-      where: { phone: { in: phoneVariants(phone) }, ...(excludeId ? { id: { not: excludeId } } : {}) },
+      where: {
+        phone: { in: phoneVariants(phone) },
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+      },
       select: { id: true, name: true },
       orderBy: { createdAt: 'asc' },
       take: 5,
     })
     if (!owners.length) return
-    const names = owners.map((o) => `"${o.name}"`).join('، ')
-    throw new ConflictException({
-      message: `رقم الهاتف مسجّل مسبقاً ${owners.length > 1 ? 'للزبائن' : 'للزبون'} ${names}`,
-      code: 'PHONE_DUPLICATE',
-      data: { customers: owners },
-    })
+    throw phoneDuplicateError(owners)
   }
 }

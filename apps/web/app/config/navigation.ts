@@ -15,6 +15,8 @@ export interface NavItem {
   exact?: boolean
   /** مسارات فرعية لا تُعتبر ضمن هذا العنصر */
   exclude?: string[]
+  /** عدّاد يظهر بجانب العنصر (القيمة من useNavigation) */
+  badge?: 'registrations'
 }
 
 /** مصدر واحد لكل القوائم: الشريط الجانبي (سطح المكتب)، الشريط السفلي، وصفحة "المزيد" (الموبايل) */
@@ -55,6 +57,16 @@ export const NAVIGATION: NavItem[] = [
     placement: ['sidebar', 'more'],
   },
   {
+    key: 'registrations',
+    label: 'طلبات التسجيل',
+    description: 'زبائن سجّلوا عبر الموقع',
+    icon: 'user-plus',
+    to: '/registrations',
+    permission: 'registrations.review',
+    placement: ['sidebar', 'more'],
+    badge: 'registrations',
+  },
+  {
     key: 'recurring',
     label: 'الحجوزات الدورية',
     description: 'مواعيد الزبائن المتكررة',
@@ -85,7 +97,7 @@ export const NAVIGATION: NavItem[] = [
   {
     key: 'settings',
     label: 'إعدادات الصالون',
-    description: 'ساعات الدوام وأيام العطلة',
+    description: 'الدوام والعطل وتسجيل الزبائن',
     icon: 'sliders',
     to: '/settings',
     permission: 'settings.update',

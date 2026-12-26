@@ -319,11 +319,12 @@ async function remove() {
                 <dd class="mt-0.5">{{ b.cancelReason }}</dd>
               </div>
             </dl>
-            <p class="text-xs text-fg-subtle">
-              سجّله {{ b.createdBy?.name ?? '—' }} ·
+            <p class="text-sm text-fg-muted">
+              <template v-if="b.source === 'CUSTOMER'">حجزه الزبون من الموقع</template>
+              <template v-else>سجّله {{ b.createdBy?.name ?? '—' }}</template> ·
               <NuxtLink
                 :to="`/customers/${b.customer.id}`"
-                class="font-semibold text-brand-ink underline-offset-2 hover:underline"
+                class="font-semibold text-gold-800 underline-offset-2 hover:underline"
               >
                 ملف الزبون
               </NuxtLink>

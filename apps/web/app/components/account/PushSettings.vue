@@ -52,14 +52,16 @@ onMounted(async () => {
     <AutoHeight>
       <FadeTransition>
         <div v-if="state === 'off'" key="off" class="flex flex-col gap-3">
-          <p class="text-[15px]">إشعار قبل كل موعد بـ 15 دقيقة: الاسم · الخدمة · الوقت.</p>
+          <p class="text-[15px]">إشعار قبل كل موعد بـ 15 دقيقة، ولطلبات التسجيل وحجوزات الزبائن.</p>
           <AppButton variant="gold" size="lg" icon="bell" block :loading="busy" @click="enable"
             >تفعيل الإشعارات</AppButton
           >
         </div>
 
         <div v-else-if="state === 'on'" key="on" class="flex flex-col gap-3">
-          <p class="text-[15px]">يصلك إشعار قبل كل موعد بـ 15 دقيقة.</p>
+          <p class="text-[15px]">
+            يصلك إشعار قبل كل موعد بـ 15 دقيقة، ولطلبات التسجيل وحجوزات الزبائن.
+          </p>
           <div class="grid grid-cols-2 gap-2">
             <AppButton variant="secondary" icon="message" :loading="busy" @click="test"
               >إشعار تجريبي</AppButton

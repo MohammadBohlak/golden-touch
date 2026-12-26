@@ -32,10 +32,18 @@ const DEFAULT_MESSAGES: Record<number, string> = {
 
 const ARABIC = /[؀-ۿ]/
 
-/** أي خطأ من قيد منع تداخل الحجوزات على مستوى قاعدة البيانات */
+/**
+ * حجز سبقه غيره إلى الوقت نفسه: خطأ قيد منع التداخل (23P01)، أو 40P01 (deadlock). إدراجان متزامنان
+ * للوقت نفسه ينتظر كلٌّ منهما الآخر عند فحص القيد، فتُلغي PostgreSQL أحدهما بـ 40P01 وينجح الثاني.
+ */
 export function isBookingOverlapError(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error)
-  return text.includes('bookings_no_overlap') || text.includes('23P01')
+  return /bookings_no_overlap|23P01|40P01/.test(text)
+}
+
+/** نصّ لا تخزّنه PostgreSQL (المحرف الصفري في البحث مثلاً): مدخل غير صالح لا عطل في الخادم */
+export function isInvalidTextError(error: unknown): boolean {
+  return error instanceof Error && /\b22021\b/.test(error.message)
 }
 
 /**
@@ -84,6 +92,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return { statusCode: HttpStatus.CONFLICT, message: 'هذا الموعد يتداخل مع حجز آخر' }
     }
 
+    if (isInvalidTextError(exception)) {
+      return { statusCode: HttpStatus.BAD_REQUEST, message: DEFAULT_MESSAGES[400] }
+    }
+
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       switch (exception.code) {
         case 'P2002': {
@@ -105,6 +117,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
             message: 'لا يمكن تنفيذ العملية لوجود بيانات مرتبطة بهذا العنصر',
           }
       }
+    }
+
+    // أخطاء قراءة الجسم (مثل 413) تصل من Express لا من Nest، فلها رمز حالة وليست HttpException
+    const status = (exception as { status?: unknown } | null)?.status
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      return { statusCode: status, message: DEFAULT_MESSAGES[status] ?? DEFAULT_MESSAGES[400] }
     }
 
     return { statusCode: HttpStatus.INTERNAL_SERVER_ERROR, message: DEFAULT_MESSAGES[500] }

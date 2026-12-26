@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { useForm } from 'vee-validate'
-import { array, number, object, string } from 'yup'
+import { array, boolean, number, object, string } from 'yup'
 
 definePageMeta({ title: 'إعدادات الصالون', permission: 'settings.update' })
 
+const { $api } = useNuxtApp()
 const settingsStore = useSettingsStore()
 const toast = useToast()
 const serverError = ref('')
@@ -39,6 +40,16 @@ const { handleSubmit, isSubmitting, resetForm, setErrors, values, setFieldValue,
     slotMinutes: number().required(),
     timezone: string().required(),
     daysOff: array(number().required()).max(6, 'لا يمكن أن تكون كل الأيام عطلة'),
+    customerPortalEnabled: boolean().required(),
+    customerBookingEnabled: boolean().required(),
+    portalWhatsapp: string()
+      .trim()
+      .nullable()
+      .test(
+        'dialable',
+        'اكتب الرقم كاملاً، مثل 0991234567 أو +963991234567',
+        (value) => !value || isDialablePhone(value),
+      ),
   }),
 })
 
@@ -53,6 +64,9 @@ const { loading, errorMessage, refresh } = useApiState(() => settingsStore.ensur
         slotMinutes: s.slotMinutes,
         timezone: s.timezone,
         daysOff: [...s.daysOff],
+        customerPortalEnabled: s.customerPortalEnabled,
+        customerBookingEnabled: s.customerBookingEnabled,
+        portalWhatsapp: s.portalWhatsapp ?? '',
       },
     }),
 })
@@ -74,6 +88,27 @@ function toggleDay(day: number) {
   )
 }
 
+/** رابط واحد للجميع والموقع يوجّه كلاً إلى صفحته. يظهر بعد فتح التسجيل: قبله لا حساب للزبون */
+const portalUrl = useRequestURL().origin
+const portalOpen = computed(() => settingsStore.settings?.customerPortalEnabled ?? false)
+
+/** حجز بلا جهاز يصله الإشعار: لا يعرف به أحد حتى يفتح الجدول. null = لم يُعرف فلا تنبيه */
+const devices = useApiState((signal) => $api<{ count: number }>('/push/devices', { signal }), {
+  immediate: true,
+})
+const unheard = computed(
+  () => Boolean(values.customerBookingEnabled) && devices.data.value?.count === 0,
+)
+
+async function copyPortalUrl() {
+  try {
+    await navigator.clipboard.writeText(portalUrl)
+    toast.success('نُسخ الرابط')
+  } catch {
+    toast.error('تعذّر النسخ، حدّد الرابط وانسخه يدوياً')
+  }
+}
+
 const onSubmit = handleSubmit(async (form) => {
   serverError.value = ''
   try {
@@ -84,8 +119,17 @@ const onSubmit = handleSubmit(async (form) => {
       slotMinutes: form.slotMinutes,
       timezone: form.timezone,
       daysOff: form.daysOff ?? [],
+      customerPortalEnabled: form.customerPortalEnabled,
+      customerBookingEnabled: form.customerBookingEnabled,
+      portalWhatsapp: toLatinDigits(form.portalWhatsapp ?? '') || null,
     })
-    resetForm({ values: { ...form, daysOff: [...saved.daysOff] } })
+    resetForm({
+      values: {
+        ...form,
+        daysOff: [...saved.daysOff],
+        portalWhatsapp: saved.portalWhatsapp ?? '',
+      },
+    })
     invalidateApiCache()
     toast.success('تم حفظ إعدادات الصالون')
   } catch (error) {
@@ -209,6 +253,69 @@ const onSubmit = handleSubmit(async (form) => {
               :model-value="field.modelValue == null ? '' : String(field.modelValue)"
               :options="timezoneOptions"
               @update:model-value="field['onUpdate:modelValue']($event)"
+            />
+          </FormField>
+        </section>
+
+        <section class="flex flex-col gap-4 rounded-3xl bg-surface p-4 shadow-card">
+          <h2 class="flex items-center gap-2 font-bold">
+            <AppIcon name="user-plus" :size="18" /> بوابة الزبائن
+          </h2>
+          <AppSwitch
+            :model-value="values.customerPortalEnabled ?? false"
+            label="تسجيل الزبائن عبر الموقع"
+            description="تصل طلباتهم إلى صفحة «طلبات التسجيل»"
+            @update:model-value="setFieldValue('customerPortalEnabled', $event)"
+          />
+          <AppSwitch
+            :model-value="values.customerBookingEnabled ?? false"
+            label="الحجز عبر الموقع"
+            description="للزبائن المقبولين، ويصل إشعار بكل حجز"
+            @update:model-value="setFieldValue('customerBookingEnabled', $event)"
+          />
+          <ExpandTransition>
+            <div
+              v-if="unheard"
+              role="status"
+              class="flex items-center gap-2 rounded-xl bg-warning-soft py-2 ps-3 pe-2 text-sm font-semibold text-amber-950"
+            >
+              <AppIcon name="alert" :size="18" class="shrink-0" />
+              <span class="flex-1">لا هاتف تصله الإشعارات الآن.</span>
+              <AppButton to="/account" variant="secondary" class="shrink-0 border-fg-subtle">
+                تفعيلها
+              </AppButton>
+            </div>
+          </ExpandTransition>
+          <ExpandTransition>
+            <div
+              v-if="portalOpen"
+              class="flex items-center gap-2 rounded-xl bg-surface-muted py-1 ps-3.5 pe-1"
+            >
+              <span dir="ltr" class="min-w-0 flex-1 text-end text-sm font-semibold wrap-anywhere">
+                {{ portalUrl }}
+              </span>
+              <AppButton variant="ghost" icon="copy" class="shrink-0" @click="copyPortalUrl">
+                نسخ
+              </AppButton>
+            </div>
+          </ExpandTransition>
+          <FormField
+            v-slot="{ field, id, invalid, describedBy }"
+            name="portalWhatsapp"
+            label="رقم واتساب لطلبات التسجيل"
+            hint="اتركه فارغاً لإخفاء الزر. يراه كل من يقدّم طلباً، فاستعمل رقم الصالون لا رقمك الشخصي."
+          >
+            <AppInput
+              :id="id"
+              v-bind="field"
+              type="tel"
+              inputmode="tel"
+              dir="ltr"
+              maxlength="20"
+              placeholder="09xx xxx xxx"
+              :invalid="invalid"
+              :input-class="strongInput(invalid)"
+              :aria-describedby="describedBy"
             />
           </FormField>
         </section>

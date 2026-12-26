@@ -54,8 +54,102 @@ export interface ShopSettings {
   slotMinutes: number
   timezone: string
   daysOff: number[]
+  /** بوابة تسجيل الزبائن مفتوحة */
+  customerPortalEnabled: boolean
+  /** رقم واتساب لطلبات التسجيل؛ null = لا يظهر الزر للزبون */
+  portalWhatsapp: string | null
+  /** حجز الزبون لنفسه مفتوح */
+  customerBookingEnabled: boolean
   today: string
 }
+
+// ───────────────────────── بوابة الزبون ─────────────────────────
+
+export interface PortalInfo {
+  shopName: string
+  enabled: boolean
+}
+
+export type RegistrationStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED'
+
+export interface PortalMe {
+  name: string
+  phone: string
+  status: RegistrationStatus
+  /** للمرفوض وحده */
+  rejectReason?: string
+  /** للمعلّق وحده وحين يحدّد المدير رقماً — غيابه يعني لا زر */
+  whatsapp?: string
+}
+
+/** خدمة كما يراها الزبون: بلا سعر */
+export interface PortalService {
+  id: string
+  name: string
+  durationMinutes: number
+}
+
+export interface PortalDay {
+  /** يوم الدوام YYYY-MM-DD */
+  date: string
+  closed: boolean
+  /** بدايات متاحة بالترتيب؛ فارغة في يوم مفتوح = ممتلئ */
+  times: string[]
+}
+
+export interface PortalAvailability {
+  timezone: string
+  durationMinutes: number
+  cancelLeadMinutes: number
+  days: PortalDay[]
+}
+
+export interface PortalBooking {
+  id: string
+  serviceName: string
+  startAt: string
+  endAt: string
+  durationMinutes: number
+  status: BookingStatus
+  /** ما حجزه بنفسه وضمن المهلة؛ تُحسب في الخادم */
+  canCancel: boolean
+}
+
+export interface PortalBookings {
+  timezone: string
+  items: PortalBooking[]
+  lastServiceId: string | null
+  /** سبب تعذّر الحجز الآن (الحد أو الإيقاف)؛ غيابه يعني أن الحجز متاح */
+  blocked?: { code: string; message: string }
+}
+
+/** طلب تسجيل كما يراه المراجِع (`registrations.review`) */
+export interface RegistrationItem {
+  id: string
+  name: string
+  phone: string
+  status: RegistrationStatus
+  /** سبب آخر رفض؛ يبقى بعد إعادة الإرسال */
+  rejectReason: string | null
+  requestedAt: string
+  reviewedAt: string | null
+  /** الزبون المرتبط بعد القبول */
+  customer: { id: string; name: string } | null
+  reviewedBy: { id: string; name: string } | null
+  /** زبائن مسجّلون بهاتف الطلب نفسه */
+  matches: { id: string; name: string }[]
+}
+
+/** REVIEWED = كل ما ليس معلّقاً */
+export type RegistrationListStatus = RegistrationStatus | 'REVIEWED'
+
+/**
+ * جسم القبول: `{}` ينشئ زبوناً إن لم يكن الهاتف مسجّلاً، وإلا 409 (`PHONE_DUPLICATE`)
+ * فيُعاد الإرسال بأحد الاختيارين.
+ */
+export type ApproveRegistrationBody =
+  /** useRequestName: اعتماد الاسم الذي كتبه الزبون (يتطلب customers.update) */
+  { customerId?: string; useRequestName?: true } | { createNew?: true }
 
 export interface Service {
   id: string
@@ -106,8 +200,24 @@ export interface Booking {
   recurringId: string | null
   /** عُدّل يدوياً فلا تعيد كتابته تعديلات السلسلة */
   recurringEdited: boolean
+  /** CUSTOMER = حجزه الزبون من حسابه */
+  source: 'STAFF' | 'CUSTOMER'
   customer: CustomerRef
   createdBy: { id: string; name: string } | null
+}
+
+/** حجز أو إلغاء قام به زبون ولم يره الموظف بعد — GET /staff-events/new */
+export interface StaffEvent {
+  id: string
+  type: 'CUSTOMER_BOOKING_CREATED' | 'CUSTOMER_BOOKING_CANCELLED'
+  createdAt: string
+  booking: Booking
+}
+
+/** الأقدم أولاً وبحد أقصى 20؛ `total` كل الجديد */
+export interface NewStaffEvents {
+  items: StaffEvent[]
+  total: number
 }
 
 export interface CustomerDetails extends CustomerRef {

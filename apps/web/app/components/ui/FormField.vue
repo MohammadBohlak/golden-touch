@@ -59,7 +59,7 @@ const describedBy = computed(
         v-if="showError"
         :id="errorId"
         role="alert"
-        class="flex items-center gap-1 text-sm font-medium text-danger"
+        class="flex items-center gap-1 text-sm font-medium text-red-800"
       >
         <AppIcon name="alert" :size="14" />
         {{ errorMessage }}

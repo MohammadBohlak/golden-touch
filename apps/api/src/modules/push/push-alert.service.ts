@@ -3,19 +3,13 @@ import { BookingStatus } from '@prisma/client'
 import { AppConfig } from '../../config/app-config'
 import { PrismaService } from '../../prisma/prisma.service'
 import { SettingsService } from '../settings/settings.service'
-import {
-  alertWindow,
-  buildAlertPayload,
-  createdInsideWindow,
-  SUBSCRIPTION_MAX_IDLE_DAYS,
-  ttlSeconds,
-} from './push-alert.calc'
+import { alertWindow, buildAlertPayload, createdInsideWindow, ttlSeconds } from './push-alert.calc'
+import { staffRecipients } from './push-recipients'
 import { PushSenderService } from './push-sender.service'
 
 /** أول فحص بعد الإقلاع بقليل كي لا يزاحم تهيئة الخادم والاتصال الأول بالقاعدة */
 export const BOOT_DELAY_MS = 20_000
 export const POLL_MS = 60_000
-const DAY_MS = 86_400_000
 
 export interface AlertRunResult {
   due: number
@@ -106,7 +100,7 @@ export class PushAlertService implements OnApplicationBootstrap, OnModuleDestroy
     if (due.length === 0) return result
 
     // بلا مستلمين لا نستهلك الإنذار: من يشترك لاحقاً ضمن النافذة يصله ما تبقّى
-    const recipients = await this.recipients(now)
+    const recipients = await staffRecipients(this.prisma, 'notifications.receive', now)
     if (recipients.length === 0) return result
 
     const { timezone } = await this.settings.get()
@@ -135,22 +129,5 @@ export class PushAlertService implements OnApplicationBootstrap, OnModuleDestroy
       result.failed += summary.failed
     }
     return result
-  }
-
-  /**
-   * أجهزة المستخدمين الفعّالين الذين يملك دورهم notifications.receive، ممن فُتح تطبيقهم
-   * خلال عمر الجلسة (جهاز لا يُفتح 30 يوماً لا يُرسَل إليه).
-   */
-  private recipients(now: Date) {
-    return this.prisma.pushSubscription.findMany({
-      where: {
-        lastSeenAt: { gte: new Date(now.getTime() - SUBSCRIPTION_MAX_IDLE_DAYS * DAY_MS) },
-        user: {
-          isActive: true,
-          role: { permissions: { some: { key: 'notifications.receive' } } },
-        },
-      },
-      select: { endpoint: true, p256dh: true, auth: true },
-    })
   }
 }

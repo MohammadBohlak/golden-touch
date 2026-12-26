@@ -3,6 +3,7 @@ import type { NavItem } from '~/config/navigation'
 
 /** شريط سفلي للموبايل: 4 وجهات + زر حجز مركزي بارز */
 const { items, isActive } = useNavigation('bottom')
+const inMore = useNavigation('more')
 const { can } = useAuth()
 const route = useRoute()
 
@@ -14,11 +15,11 @@ const more: NavItem = {
   placement: ['bottom'],
 }
 const moreActive = computed(
-  () =>
-    route.path === '/more' ||
-    ['/customers', '/services', '/users', '/settings', '/account'].some((p) =>
-      route.path.startsWith(p),
-    ),
+  () => route.path === '/more' || inMore.items.value.some((item) => inMore.isActive(item)),
+)
+/** مجموع عدّادات ما داخل «المزيد» كي لا يختفي التنبيه خلفه */
+const moreBadge = computed(() =>
+  inMore.items.value.reduce((sum, item) => sum + inMore.badgeOf(item), 0),
 )
 
 const left = computed(() => items.value.slice(0, 2))
@@ -83,7 +84,12 @@ const indicator = useSlidingIndicator(track, '[aria-current="page"] [data-pill]'
           <NavTab :item="item" :active="isActive(item)" :static-pill="!indicator.ready.value" />
         </li>
         <li class="flex-1">
-          <NavTab :item="more" :active="moreActive" :static-pill="!indicator.ready.value" />
+          <NavTab
+            :item="more"
+            :active="moreActive"
+            :static-pill="!indicator.ready.value"
+            :badge="moreBadge"
+          />
         </li>
       </ul>
     </div>

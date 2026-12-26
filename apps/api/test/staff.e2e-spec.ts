@@ -21,6 +21,8 @@ import request from 'supertest'
 import { PERMISSIONS, STAFF_PERMISSIONS } from '../prisma/permissions'
 import { AppModule } from '../src/app.module'
 import { addDays, toDateString } from '../src/common/utils/time'
+import { CustomerNoticesService } from '../src/modules/customer-notices/customer-notices.service'
+import { PushSenderService } from '../src/modules/push/push-sender.service'
 import { PrismaService } from '../src/prisma/prisma.service'
 import { historyCutoff } from '../src/modules/bookings/booking.visibility'
 import { setupApp } from '../src/setup-app'
@@ -57,6 +59,8 @@ const user = (id: string, email: string, roleName: string, keys: string[]) => ({
   phone: null,
   passwordHash,
   isActive: true,
+  createdAt: at(-1000),
+  eventsSeenAt: null as Date | null,
   roleId: 1,
   role: { id: 1, name: roleName, label: roleName, permissions: keys.map((key) => ({ key })) },
 })
@@ -165,6 +169,9 @@ function freshDb() {
     ] as any[],
     series: [] as any[],
     pushSubs: [] as any[],
+    registrations: [] as any[],
+    customerSubs: [] as any[],
+    events: [] as any[],
   }
 }
 
@@ -200,7 +207,8 @@ function matchValue(value: unknown, cond: unknown): boolean {
 
 function matches(row: any, where: Record<string, unknown> = {}): boolean {
   return Object.entries(where).every(([key, cond]) => {
-    if (key === 'OR' || key === 'AND') throw new Error('fake prisma: OR/AND غير مدعومين')
+    if (key === 'AND') throw new Error('fake prisma: AND غير مدعوم')
+    if (key === 'OR') return (cond as Record<string, unknown>[]).some((c) => matches(row, c))
     return matchValue(row[key], cond)
   })
 }
@@ -244,11 +252,68 @@ const withSeries = (r: any) => ({
   services: [...r.services].sort((a: any, b: any) => a.position - b.position),
 })
 
+const byId = (rows: any[], id: string | null) => {
+  const row = rows.find((x) => x.id === id)
+  return row ? { id: row.id, name: row.name } : null
+}
+const withReview = (r: any) => ({
+  ...r,
+  customer: byId(db.customers, r.customerId),
+  reviewedBy: byId(db.users, r.reviewedById),
+  sessions: db.customerSubs
+    .filter((s) => s.registrationId === r.id)
+    .map((s) => ({ pushSubscriptions: [s] })),
+})
+/** اشتراك جهاز = جلسة واحدة لتسجيل */
+const ofSession = (sub: any, { registration, ...session }: any) =>
+  matches(sub, session) &&
+  matches(
+    db.registrations.find((r) => r.id === sub.registrationId),
+    registration,
+  )
+/** يحترم select كي يكشف الاختبار أي حقل زائد يطلبه الكود */
+const pick = (row: any, select: Record<string, unknown>) =>
+  Object.fromEntries(Object.keys(select).map((k) => [k, row[k]]))
+
+const eventRows = ({ booking: ofBooking, ...where }: any) =>
+  db.events.filter(
+    (e) =>
+      matches(e, where) &&
+      (!ofBooking ||
+        matches(
+          db.bookings.find((b) => b.id === e.bookingId),
+          ofBooking,
+        )),
+  )
+
 const fakePrisma: any = {
   user: {
     findUnique: async ({ where }: any) =>
       db.users.find((u) => (where.id ? u.id === where.id : u.email === where.email)) ?? null,
     update: async () => ({}),
+    findUniqueOrThrow: async ({ where, select }: any) =>
+      pick(
+        db.users.find((u) => u.id === where.id),
+        select,
+      ),
+    updateMany: async ({ where, data }: any) => {
+      const rows = db.users.filter((u) => matches(u, where))
+      rows.forEach((u) => Object.assign(u, data))
+      return { count: rows.length }
+    },
+  },
+  staffEvent: {
+    findMany: async (args: any) =>
+      page(eventRows(args.where), args).map((e) =>
+        pick(
+          { ...e, booking: withRelations(db.bookings.find((b) => b.id === e.bookingId)) },
+          args.select,
+        ),
+      ),
+    count: async ({ where }: any) => eventRows(where).length,
+    create: async ({ data }: any) => {
+      db.events.push({ id: randomUUID(), createdAt: new Date(), ...data })
+    },
   },
   shopSettings: {
     findUnique: async () => db.settings,
@@ -374,7 +439,9 @@ const fakePrisma: any = {
         ),
       ),
     delete: async ({ where }: any) => {
-      db.bookings = db.bookings.filter((b) => b.id !== where.id)
+      const row = db.bookings.find((b) => b.id === where.id)
+      db.bookings = db.bookings.filter((b) => b !== row)
+      return row
     },
     createMany: async ({ data, skipDuplicates }: any) => {
       let count = 0
@@ -448,6 +515,23 @@ const fakePrisma: any = {
       return { count: data.length }
     },
   },
+  customerRegistration: {
+    findMany: async (args: any) =>
+      page(
+        db.registrations.filter((r) => matches(r, args.where)),
+        args,
+      ).map((r) => pick(withReview(r), args.select)),
+    findUnique: async ({ where, select }: any) => {
+      const row = db.registrations.find((r) => r.id === where.id)
+      return row ? pick(withReview(row), select) : null
+    },
+    count: async ({ where }: any = {}) => db.registrations.filter((r) => matches(r, where)).length,
+    updateMany: async ({ where, data }: any) => {
+      const rows = db.registrations.filter((r) => matches(r, where))
+      rows.forEach((r) => Object.assign(r, data))
+      return { count: rows.length }
+    },
+  },
   pushSubscription: {
     upsert: async ({ where, create, update }: any) => {
       const row = db.pushSubs.find((x) => x.endpoint === where.endpoint)
@@ -457,13 +541,21 @@ const fakePrisma: any = {
       return created
     },
     findMany: async ({ where, skip }: any) =>
-      db.pushSubs.filter((x) => x.userId === where.userId).slice(skip ?? 0),
+      db.pushSubs.filter((x) => !where.userId || x.userId === where.userId).slice(skip ?? 0),
     deleteMany: async ({ where }: any) => {
       const before = db.pushSubs.length
       db.pushSubs = db.pushSubs.filter(
         (x) => !(x.endpoint === where.endpoint && (!where.userId || x.userId === where.userId)),
       )
       return { count: before - db.pushSubs.length }
+    },
+  },
+  customerPushSubscription: {
+    findMany: async ({ where, select }: any) =>
+      db.customerSubs.filter((s) => ofSession(s, where.session)).map((s) => pick(s, select)),
+    deleteMany: async ({ where }: any) => {
+      db.customerSubs = db.customerSubs.filter((s) => !ofSession(s, where.session))
+      return { count: 0 }
     },
   },
   $transaction: async (arg: any) => (Array.isArray(arg) ? Promise.all(arg) : arg(fakePrisma)),
@@ -535,6 +627,7 @@ describe('مشرف الحجوزات مقابل المدير (e2e بلا قاعد
       ['get', '/api/roles'],
       ['patch', '/api/settings'],
       ['post', '/api/services'],
+      ['get', '/api/push/devices'],
     ])('%s %s → 403 بالعربية', async (method, url) => {
       const res = await (staff as any)[method](url).send({}).expect(403)
       expect(res.body).toEqual({ statusCode: 403, message: 'ليس لديك صلاحية للقيام بهذا الإجراء' })
@@ -555,6 +648,16 @@ describe('مشرف الحجوزات مقابل المدير (e2e بلا قاعد
       await staff.post('/api/push/subscriptions').send({ endpoint: FCM, keys }).expect(200)
       expect(db.pushSubs).toHaveLength(1)
       expect(db.pushSubs[0].userId).toBe(ID.staffUser)
+    })
+
+    it('عدد الأجهزة للمدير: رقم فقط، وصفر حين لا مفاتيح على الخادم', async () => {
+      await staff.post('/api/push/subscriptions').send({ endpoint: FCM, keys }).expect(200)
+      const off = await admin.get('/api/push/devices').expect(200)
+      expect(off.body).toEqual({ count: 0 })
+      const enabled = jest.spyOn(app.get(PushSenderService), 'enabled', 'get').mockReturnValue(true)
+      const on = await admin.get('/api/push/devices').expect(200)
+      enabled.mockRestore()
+      expect(on.body).toEqual({ count: 1 })
     })
 
     it('عنوان خارج قائمة مضيفي خدمات Push → 400 بالعربية ولا كتابة', async () => {
@@ -593,6 +696,89 @@ describe('مشرف الحجوزات مقابل المدير (e2e بلا قاعد
 
     it('بلا تسجيل دخول → 401', async () => {
       await request(app.getHttpServer()).get('/api/push/public-key').expect(401)
+    })
+  })
+
+  describe('أحداث حجوزات الزبائن', () => {
+    const type = 'CUSTOMER_BOOKING_CREATED'
+    const add = (bookingId: string, minutesAgo: number) => {
+      const row = { id: randomUUID(), type, bookingId, createdAt: ago(minutesAgo) }
+      db.events.push(row)
+      return row
+    }
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000)
+    const fresh = async (who: typeof staff) =>
+      (await who.get('/api/staff-events/new').expect(200)).body
+
+    it('الأقدم أولاً، بلا مال للمشرف ولا حقول داخلية لأحد', async () => {
+      Object.assign(
+        db.bookings.find((b) => b.id === ID.today),
+        { source: 'CUSTOMER', clientRequestId: randomUUID() },
+      )
+      const [second, first] = [add(ID.future, 5), add(ID.today, 10)]
+      const body = await fresh(staff)
+      expect(body.total).toBe(2)
+      expect(body.items.map((e: any) => e.id)).toEqual([first.id, second.id])
+      expect(Object.keys(body.items[0]).sort()).toEqual(['booking', 'createdAt', 'id', 'type'])
+      expect(body.items[0].booking).toMatchObject({ id: ID.today, source: 'CUSTOMER' })
+      expectNoMoney(body)
+      const forAdmin = await fresh(admin)
+      expect(forAdmin.items[0].booking.price).toBe(18000)
+      for (const json of [JSON.stringify(body), JSON.stringify(forAdmin)]) {
+        expect(json).not.toMatch(/clientRequestId|startAlertSentAt/)
+      }
+    })
+
+    it('ما رآه المشرف يبقى جديداً عند المدير، وما وصل بعد المعروض يبقى جديداً', async () => {
+      const shown = add(ID.today, 10)
+      const arrived = add(ID.future, 5)
+      const upTo = shown.createdAt.toISOString()
+      await staff.post('/api/staff-events/seen').send({ upTo }).expect(200)
+      expect((await fresh(staff)).items.map((e: any) => e.id)).toEqual([arrived.id])
+      expect((await fresh(admin)).total).toBe(2)
+    })
+
+    it('لا يرجع إلى الوراء، ووقت في المستقبل لا يخفي ما لم يحدث بعد', async () => {
+      const seen = (upTo: Date) =>
+        staff.post('/api/staff-events/seen').send({ upTo: upTo.toISOString() }).expect(200)
+      add(ID.today, 10)
+      await seen(ago(5))
+      await seen(ago(60))
+      expect((await fresh(staff)).total).toBe(0)
+      await seen(ago(-10_000))
+      expect(db.users[1].eventsSeenAt!.getTime()).toBeLessThanOrEqual(Date.now())
+    })
+
+    it('20 حدثاً في المرة مع العدد الكلي، والباقي يظهر بعد تعليم المعروض', async () => {
+      for (let i = 25; i > 0; i--) add(ID.today, i)
+      const { items, total } = await fresh(staff)
+      expect([items.length, total]).toEqual([20, 25])
+      const upTo = items.at(-1).createdAt
+      await staff.post('/api/staff-events/seen').send({ upTo }).expect(200)
+      expect((await fresh(staff)).total).toBe(5)
+    })
+
+    it('المشرف لا تصله أحداث مواعيد ما قبل اليوم، والمدير تصله', async () => {
+      add(ID.pastActive, 10)
+      expect((await fresh(staff)).total).toBe(0)
+      expect((await fresh(admin)).total).toBe(1)
+    })
+
+    it('حساب جديد لا تظهر له أحداث ما قبله', async () => {
+      add(ID.today, 10)
+      db.users[1].createdAt = ago(5)
+      expect((await fresh(staff)).total).toBe(0)
+    })
+
+    it('وقت غير صالح → 400، وبلا دخول → 401، وبلا الصلاحية → 403', async () => {
+      for (const body of [{}, { upTo: 'أمس' }, { upTo: '2026-W52-1' }, { upTo: 5 }]) {
+        const res = await staff.post('/api/staff-events/seen').send(body).expect(400)
+        expect(res.body.errors.upTo).toEqual(['وقت آخر حدث غير صالح'])
+      }
+      await request(app.getHttpServer()).get('/api/staff-events/new').expect(401)
+      const role = db.users[1].role
+      role.permissions = role.permissions.filter((p) => p.key !== 'notifications.receive')
+      await staff.get('/api/staff-events/new').expect(403)
     })
   })
 
@@ -833,6 +1019,366 @@ describe('مشرف الحجوزات مقابل المدير (e2e بلا قاعد
         .expect(201)
       expect(db.customers).toHaveLength(2)
       db.customers.pop()
+    })
+  })
+
+  describe('طلبات تسجيل الزبائن', () => {
+    const PHONE = '0991234567' // هاتف «زبون تجريبي»
+    const add = (over: Record<string, unknown> = {}) => {
+      const row = {
+        id: randomUUID(),
+        name: 'أحمد',
+        phone: '0987654321',
+        status: 'PENDING',
+        rejectReason: null,
+        passwordHash: `hash-${db.registrations.length}`,
+        customerId: null,
+        reviewedById: null,
+        reviewedAt: null,
+        requestedAt: new Date(Date.now() + db.registrations.length),
+        ...over,
+      }
+      db.registrations.push(row)
+      return row as any
+    }
+    const act = (who: ReturnType<typeof request.agent>, id: string, action: string, body = {}) =>
+      who.post(`/api/registrations/${id}/${action}`).send(body)
+
+    it('القائمة: المعلّقة افتراضياً مع أصحاب الهاتف بأي صيغة، بلا بصمة ولا مال', async () => {
+      add({ phone: '+963991234567' })
+      add()
+      add({ status: 'REJECTED', rejectReason: 'سبب', reviewedAt: new Date() })
+      add({ status: 'APPROVED', customerId: ID.c1, reviewedAt: new Date() })
+      for (const who of [staff, admin]) {
+        const { body } = await who.get('/api/registrations').expect(200)
+        expect(body.total).toBe(2)
+        expect(body.items.map((i: any) => i.matches)).toEqual([
+          [{ id: ID.c1, name: 'زبون تجريبي' }],
+          [],
+        ])
+        expect(Object.keys(body.items[0]).sort()).toEqual([
+          'customer',
+          'id',
+          'matches',
+          'name',
+          'phone',
+          'rejectReason',
+          'requestedAt',
+          'reviewedAt',
+          'reviewedBy',
+          'status',
+        ])
+        expectNoMoney(body)
+        const count = await who.get('/api/registrations/pending-count').expect(200)
+        expect(count.body).toEqual({ count: 2 })
+      }
+      const reviewed = await staff.get('/api/registrations?status=REVIEWED').expect(200)
+      expect(reviewed.body.total).toBe(2)
+      await staff.get('/api/registrations?status=X').expect(400)
+    })
+
+    it('هاتف جديد: يُنشأ الزبون ويُربط، ويُسجَّل المراجِع', async () => {
+      const row = add()
+      const { body } = await act(staff, row.id, 'approve').expect(200)
+      const created = db.customers.at(-1)
+      expect(created).toMatchObject({ name: 'أحمد', phone: '0987654321' })
+      expect(body).toMatchObject({
+        status: 'APPROVED',
+        customer: { id: created.id },
+        reviewedBy: { id: ID.staffUser },
+      })
+    })
+
+    it('هاتف مسجّل: 409 بلا اختيار، ثم ربط لا يغيّر الزبون، أو إنشاء بموافقة صريحة', async () => {
+      const row = add({ phone: '00963991234567' })
+      const denied = await act(staff, row.id, 'approve').expect(409)
+      expect(denied.body).toMatchObject({
+        code: 'PHONE_DUPLICATE',
+        data: { customers: [{ id: ID.c1, name: 'زبون تجريبي' }] },
+      })
+      expect(row.status).toBe('PENDING')
+      expect(db.customers).toHaveLength(1)
+
+      await act(staff, row.id, 'approve', { customerId: ID.c1 }).expect(200)
+      expect(row.customerId).toBe(ID.c1)
+      expect(db.customers).toHaveLength(1)
+      expect(db.customers[0]).toMatchObject({ name: 'زبون تجريبي', phone: PHONE })
+
+      await act(admin, add({ phone: PHONE }).id, 'approve', { createNew: true }).expect(200)
+      expect(db.customers).toHaveLength(2)
+    })
+
+    it('اعتماد الاسم الذي كتبه الزبون: للمدير وحده ومع الربط فقط، والهاتف لا يتغيّر', async () => {
+      const row = add({ phone: '+963991234567', name: 'أحمد محمد' })
+      const link = { customerId: ID.c1, useRequestName: true }
+      await act(staff, row.id, 'approve', link).expect(403)
+      await act(admin, row.id, 'approve', { useRequestName: true }).expect(400)
+      await act(admin, row.id, 'approve', { ...link, useRequestName: 'x' }).expect(400)
+      expect(row.status).toBe('PENDING')
+      expect(db.customers[0].name).toBe('زبون تجريبي')
+
+      const { body } = await act(admin, row.id, 'approve', link).expect(200)
+      expect(body.customer).toEqual({ id: ID.c1, name: 'أحمد محمد' })
+      expect(db.customers).toHaveLength(1)
+      expect(db.customers[0]).toMatchObject({ name: 'أحمد محمد', phone: PHONE })
+    })
+
+    it('نسي كلمة المرور فسجّل من جديد: القبول يلغي القديمة للزبون نفسه وحده', async () => {
+      const old = add({ phone: PHONE, status: 'APPROVED', customerId: ID.c1 })
+      const relative = add({ phone: PHONE, status: 'APPROVED', customerId: randomUUID() })
+      const row = add({ phone: PHONE })
+      const { passwordHash } = row
+      await act(staff, row.id, 'approve', { customerId: ID.c1 }).expect(200)
+      expect(old).toMatchObject({ status: 'APPROVED', passwordHash: null })
+      expect(row.passwordHash).toBe(passwordHash)
+      expect(relative.passwordHash).not.toBeNull()
+    })
+
+    it('ربط مرفوض: زبون لا يطابق هاتفه، أو اختياران معاً، أو معرّف غير صالح (400)', async () => {
+      const row = add()
+      await act(staff, row.id, 'approve', { customerId: ID.c1 }).expect(400)
+      await act(staff, row.id, 'approve', { customerId: 'x' }).expect(400)
+      row.phone = PHONE
+      await act(staff, row.id, 'approve', { customerId: ID.c1, createNew: true }).expect(400)
+      expect(row.status).toBe('PENDING')
+      expect(db.customers).toHaveLength(1)
+    })
+
+    it('الرفض: السبب إلزامي 3–200', async () => {
+      const row = add()
+      for (const body of [{}, { reason: '' }, { reason: '  لا ' }, { reason: 'ا'.repeat(201) }]) {
+        const res = await act(staff, row.id, 'reject', body).expect(400)
+        expect(Object.keys(res.body.errors)).toEqual(['reason'])
+      }
+      const { body } = await act(staff, row.id, 'reject', { reason: ' الرقم  غير صحيح ' }).expect(
+        200,
+      )
+      expect(body).toMatchObject({ status: 'REJECTED', rejectReason: 'الرقم غير صحيح' })
+    })
+
+    it('طلب راجعه زميل: 409 ولا يُكتب فوق قراره', async () => {
+      const row = add()
+      await act(admin, row.id, 'reject', { reason: 'سبب المدير' }).expect(200)
+      await act(staff, row.id, 'approve').expect(409)
+      await act(staff, row.id, 'reject', { reason: 'سبب آخر' }).expect(409)
+      expect(row).toMatchObject({ rejectReason: 'سبب المدير', reviewedById: ID.adminUser })
+      expect(db.customers).toHaveLength(1)
+    })
+
+    it('الإيقاف للمقبول وحده، والزبون وحجوزاته تبقى', async () => {
+      const row = add({ status: 'APPROVED', customerId: ID.c1 })
+      const bookings = db.bookings.length
+      await act(staff, row.id, 'revoke').expect(200)
+      expect(row).toMatchObject({ status: 'REVOKED', customerId: ID.c1 })
+      expect([db.customers.length, db.bookings.length]).toEqual([1, bookings])
+      await act(staff, row.id, 'revoke').expect(409)
+      await act(staff, add().id, 'revoke').expect(409)
+    })
+
+    it('الإيقاف يشمل كل تسجيلات الزبون المقبولة، لا غيره ولا طلبه المعلّق', async () => {
+      const mine = { status: 'APPROVED', customerId: ID.c1 }
+      const [older, row] = [add(mine), add(mine)]
+      const other = add({ status: 'APPROVED', customerId: randomUUID() })
+      const pending = add()
+      await act(staff, row.id, 'revoke').expect(200)
+      expect([older, row, other, pending].map((r) => r.status)).toEqual([
+        'REVOKED',
+        'REVOKED',
+        'APPROVED',
+        'PENDING',
+      ])
+      expect(older.reviewedById).toBe(ID.staffUser)
+    })
+
+    describe('إشعار الزبون بالنتيجة', () => {
+      let send: jest.SpyInstance
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+      const withDevice = (over: Record<string, unknown> = {}) => {
+        const row = add(over)
+        db.customerSubs.push({ registrationId: row.id, endpoint: `https://x/${row.id}` })
+        return row
+      }
+      beforeEach(() => {
+        const sender = app.get(PushSenderService)
+        db.customerSubs = []
+        jest.spyOn(sender, 'enabled', 'get').mockReturnValue(true)
+        send = jest.spyOn(sender, 'send').mockResolvedValue({ sent: 1, removed: 0, failed: 0 })
+      })
+      afterEach(() => jest.restoreAllMocks())
+
+      it('القبول والرفض مع السبب لجهاز الطلب وحده، بلا اسم ولا هاتف ولا مال', async () => {
+        const [approved, rejected] = [withDevice(), withDevice()]
+        await act(staff, approved.id, 'approve', { createNew: true }).expect(200)
+        await act(staff, rejected.id, 'reject', { reason: 'الاسم غير مكتمل' }).expect(200)
+        await act(staff, add().id, 'reject', { reason: 'بلا جهاز' }).expect(200)
+        await settle()
+        const common = { tag: 'registration-result', url: '/book' }
+        expect(send.mock.calls.map(([targets, payload]) => [targets[0].endpoint, payload])).toEqual(
+          [
+            [
+              `https://x/${approved.id}`,
+              { title: 'تم قبول تسجيلك', body: 'لحجز موعد تواصل مع الصالون.', ...common },
+            ],
+            [
+              `https://x/${rejected.id}`,
+              { title: 'لم يُقبل طلبك', body: 'الاسم غير مكتمل', ...common },
+            ],
+          ],
+        )
+        db.customers.pop()
+      })
+
+      it('نص القبول يدعو إلى الحجز حين يكون مفتوحاً', async () => {
+        Object.assign(db.settings, { customerBookingEnabled: true })
+        await act(staff, withDevice().id, 'approve', { createNew: true }).expect(200)
+        await settle()
+        Object.assign(db.settings, { customerBookingEnabled: false })
+        expect(send.mock.calls[0][1].body).toBe('اضغط لحجز موعدك.')
+        db.customers.pop()
+      })
+
+      it('الإيقاف يحذف الاشتراك بلا إشعار، والمراجعة الخاسرة (409) بلا إشعار', async () => {
+        const [row, other] = [withDevice({ status: 'APPROVED', customerId: ID.c1 }), withDevice()]
+        await act(staff, row.id, 'revoke').expect(200)
+        await act(staff, row.id, 'reject', { reason: 'سبب' }).expect(409)
+        await act(staff, other.id, 'revoke').expect(409)
+        await settle()
+        expect(db.customerSubs.map((s) => s.registrationId)).toEqual([other.id])
+        expect(send).not.toHaveBeenCalled()
+      })
+
+      it('فشل الإشعار أو تعليقه لا يُفشل المراجعة ولا يؤخّرها', async () => {
+        send.mockRejectedValueOnce(new Error('push down'))
+        await act(staff, withDevice().id, 'reject', { reason: 'سبب' }).expect(200)
+        send.mockReturnValueOnce(new Promise(() => {}))
+        await act(staff, withDevice().id, 'reject', { reason: 'سبب' }).expect(200)
+        await settle()
+        expect(send).toHaveBeenCalledTimes(2)
+      })
+    })
+
+    it('طلب غير موجود → 404', async () => {
+      await act(staff, randomUUID(), 'approve').expect(404)
+      await act(staff, randomUUID(), 'reject', { reason: 'سبب' }).expect(404)
+      await act(staff, randomUUID(), 'revoke').expect(404)
+    })
+
+    it('بلا الصلاحية → 403', async () => {
+      const role = db.users[1].role
+      role.permissions = role.permissions.filter((p) => p.key !== 'registrations.review')
+      await staff.get('/api/registrations').expect(403)
+      await staff.get('/api/registrations/pending-count').expect(403)
+      await act(staff, add().id, 'approve').expect(403)
+    })
+  })
+
+  describe('إشعار الزبون بما فعله الصالون بموعده', () => {
+    let send: jest.SpyInstance
+    let notices: CustomerNoticesService
+    const device = (name: string, { lastSeenAt = new Date(), ...over }: any = {}) => {
+      const id = randomUUID()
+      db.registrations.push({ id, status: 'APPROVED', customerId: ID.c1, ...over })
+      const keys = { p256dh: 'p', auth: 'a' }
+      db.customerSubs.push({ registrationId: id, lastSeenAt, endpoint: name, ...keys })
+    }
+    const sent = async () => {
+      await notices.flush()
+      return send.mock.calls.map(([targets, payload]) => [
+        targets.map((t: any) => t.endpoint),
+        payload.title,
+      ])
+    }
+
+    beforeEach(() => {
+      const sender = app.get(PushSenderService)
+      notices = app.get(CustomerNoticesService)
+      jest.spyOn(sender, 'enabled', 'get').mockReturnValue(true)
+      send = jest.spyOn(sender, 'send').mockResolvedValue({ sent: 1, removed: 0, failed: 0 })
+      device('mine')
+    })
+    afterEach(async () => {
+      await notices.flush()
+      jest.restoreAllMocks()
+    })
+
+    it('الإلغاء: لأجهزة الزبون المقبولة وحدها، بلا سبب ولا اسم ولا هاتف ولا مال', async () => {
+      device('second')
+      device('revoked', { status: 'REVOKED' })
+      device('idle', { lastSeenAt: new Date(Date.now() - 366 * 86_400_000) })
+      device('stranger', { customerId: randomUUID() })
+      await staff
+        .post(`/api/bookings/${ID.future}/cancel`)
+        .send({ reason: 'سبب داخلي' })
+        .expect(200)
+      expect(send).not.toHaveBeenCalled() // لا يُرسَل قبل مهلة التراجع
+      expect(await sent()).toEqual([[['mine', 'second'], 'ألغى الصالون موعدك']])
+      const payload = send.mock.calls[0][1]
+      expect(Object.keys(payload).sort()).toEqual(['body', 'tag', 'title', 'url'])
+      expect(payload).toMatchObject({ tag: `my-booking-${ID.future}`, url: '/book' })
+      for (const secret of ['سبب داخلي', 'زبون تجريبي', '0991234567', '25000', '25,000']) {
+        expect(JSON.stringify(payload)).not.toContain(secret)
+      }
+    })
+
+    it('التراجع عن الإلغاء، وتعديل الملاحظة، وإكمال الموعد: لا إشعار', async () => {
+      await staff.post(`/api/bookings/${ID.future}/cancel`).send({}).expect(200)
+      await staff.post(`/api/bookings/${ID.future}/reopen`).expect(200)
+      await staff.patch(`/api/bookings/${ID.today}`).send({ notes: 'خاص' }).expect(200)
+      await staff.post(`/api/bookings/${ID.today}/complete`).send({}).expect(200)
+      expect(await sent()).toEqual([])
+    })
+
+    it('النقل يحمل الوقتين، والحذف النهائي إلغاء، والعودة بعد الإشعار تُبلَّغ', async () => {
+      const startAt = at(35).toISOString()
+      await staff.patch(`/api/bookings/${ID.future}`).send({ startAt }).expect(200)
+      expect(await sent()).toEqual([[['mine'], 'تغيّر وقت موعدك']])
+      expect(send.mock.calls[0][1].body).toMatch(/11:00[^]*بدلاً من 10:00/)
+
+      send.mockClear()
+      await staff.post(`/api/bookings/${ID.future}/cancel`).send({}).expect(200)
+      await notices.flush()
+      await staff.post(`/api/bookings/${ID.future}/reopen`).expect(200)
+      await notices.flush()
+      await admin.delete(`/api/bookings/${ID.future}`).expect(200)
+      expect((await sent()).map(([, title]) => title)).toEqual([
+        'ألغى الصالون موعدك',
+        'أعاد الصالون موعدك',
+        'ألغى الصالون موعدك',
+      ])
+    })
+
+    it('طلب مرفوض (409) لا يُبلَّغ، وتعطّل الإشعار لا يمسّ الإلغاء', async () => {
+      await staff
+        .patch(`/api/bookings/${ID.todayDone}`)
+        .send({ startAt: at(36).toISOString() })
+        .expect(409)
+      expect(await sent()).toEqual([])
+      send.mockRejectedValueOnce(new Error('push down'))
+      await staff.post(`/api/bookings/${ID.future}/cancel`).send({}).expect(200)
+      await expect(notices.flush()).resolves.toBeUndefined()
+    })
+
+    it('السلسلة الدورية: إشعار واحد للتعديل وواحد للإيقاف، وتعديل بلا أثر على الأوقات صامت', async () => {
+      const created = await staff
+        .post('/api/recurring-bookings')
+        .send({
+          customerId: ID.c1,
+          startDate: addDays(today, 1),
+          startTime: '12:00',
+          intervalWeeks: 1,
+          serviceIds: [ID.s1],
+        })
+        .expect(201)
+      const url = `/api/recurring-bookings/${created.body.series.id}`
+      await staff.patch(url).send({ notes: 'خاص' }).expect(200)
+      expect(await sent()).toEqual([])
+      await staff.patch(url).send({ startTime: '13:00' }).expect(200)
+      await notices.flush()
+      await staff.post(`${url}/stop`).expect(200)
+      expect(await sent()).toEqual([
+        [['mine'], 'تغيّرت مواعيدك الدورية'],
+        [['mine'], 'ألغى الصالون مواعيدك الدورية'],
+      ])
     })
   })
 

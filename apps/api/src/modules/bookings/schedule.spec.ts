@@ -1,4 +1,4 @@
-import { computeGaps, computeSlots, overlaps, shopWindow } from './schedule'
+import { computeGaps, computeSlots, overlaps, shopDay, shopWindow } from './schedule'
 
 const at = (hhmm: string) => new Date(`2026-10-16T${hhmm}:00.000Z`)
 
@@ -46,6 +46,20 @@ describe('schedule', () => {
       })
       expect(w.end.toISOString()).toBe('2026-10-16T22:00:00.000Z')
       expect(w.closed).toBe(true)
+    })
+  })
+
+  describe('shopDay', () => {
+    const hours = { openTime: '14:00', closeTime: '01:00', daysOff: [], timezone: 'Asia/Damascus' }
+
+    it('ما بعد منتصف الليل يتبع يوم الدوام السابق حتى لحظة الإغلاق', () => {
+      expect(shopDay(new Date('2026-10-16T21:30:00Z'), hours)).toBe('2026-10-16') // 00:30
+      expect(shopDay(new Date('2026-10-16T22:00:00Z'), hours)).toBe('2026-10-17') // 01:00 تماماً
+    })
+
+    it('دوام عادي: التاريخ نفسه بتوقيت الصالون', () => {
+      const day = { ...hours, openTime: '10:00', closeTime: '22:00' }
+      expect(shopDay(new Date('2026-10-16T21:30:00Z'), day)).toBe('2026-10-17')
     })
   })
 

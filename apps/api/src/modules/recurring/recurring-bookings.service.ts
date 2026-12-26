@@ -11,6 +11,7 @@ import { toDateString } from '../../common/utils/time'
 import { PrismaService } from '../../prisma/prisma.service'
 import { bookingInclude } from '../bookings/booking.mapper'
 import { BookingView, capsOf, toBookingView } from '../bookings/booking.visibility'
+import { CustomerNoticesService } from '../customer-notices/customer-notices.service'
 import { SettingsService } from '../settings/settings.service'
 import {
   CreateRecurringDto,
@@ -81,6 +82,7 @@ export class RecurringBookingsService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly engine: RecurringService,
+    private readonly notices: CustomerNoticesService,
   ) {}
 
   // ───────────────────────── القراءة ─────────────────────────
@@ -238,7 +240,9 @@ export class RecurringBookingsService {
     const ctx = await this.engine.loadContext(merged.serviceIds, now)
     this.assertValid(merged, ctx.services, ctx.hours.timezone, now, patch.startDate !== undefined)
 
+    const before = await this.notices.seriesBefore(id)
     const result = await this.engine.replaceFuture(id, patch, now)
+    this.notices.seriesChanged(before)
     return {
       series: await this.findOne(id, actor, now),
       created: result.created,
@@ -248,7 +252,9 @@ export class RecurringBookingsService {
   }
 
   async stop(id: string, actor: AuthUser, now: Date = new Date()): Promise<SeriesMutation> {
+    const before = await this.notices.seriesBefore(id)
     const result = await this.engine.stop(id, now)
+    this.notices.seriesChanged(before)
     return {
       series: await this.findOne(id, actor, now),
       created: 0,

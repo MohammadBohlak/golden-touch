@@ -2,7 +2,15 @@
  * منطق الجدولة كدوال نقية (بلا قاعدة بيانات) لسهولة الاختبار:
  * نافذة الدوام، الفترات المتاحة لخدمة بمدة معيّنة، والفراغات بين الحجوزات.
  */
-import { DAY_MINUTES, MINUTE_MS, parseTime, weekdayOf, zonedToUtc } from '../../common/utils/time'
+import {
+  addDays,
+  DAY_MINUTES,
+  MINUTE_MS,
+  parseTime,
+  toDateString,
+  weekdayOf,
+  zonedToUtc,
+} from '../../common/utils/time'
 
 export interface Interval {
   start: Date
@@ -52,6 +60,13 @@ export function shopWindow(date: string, hours: ShopHours): ShopWindow {
     end: zonedToUtc(date, close, hours.timezone),
     closed: hours.daysOff.includes(weekdayOf(date)),
   }
+}
+
+/** يوم الدوام للحظة معيّنة: ما بعد منتصف الليل يتبع اليوم السابق ما دام دوامه لم ينتهِ */
+export function shopDay(at: Date, hours: ShopHours): string {
+  const date = toDateString(at, hours.timezone)
+  const previous = addDays(date, -1)
+  return at < shopWindow(previous, hours).end ? previous : date
 }
 
 export function computeSlots(params: {

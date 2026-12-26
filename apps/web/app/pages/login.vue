@@ -1,42 +1,56 @@
 <script setup lang="ts">
 import { useForm } from 'vee-validate'
 import { object, string } from 'yup'
+import type { PortalInfo } from '~/types/api'
 
 definePageMeta({ layout: 'auth', title: 'تسجيل الدخول' })
 
 const route = useRoute()
+const { $api } = useNuxtApp()
 const { login } = useAuth()
 const serverError = ref('')
+/** رقم وكلمة مرور لم يتطابقا: نخبر الزبون بما يفعله إن نسيها */
+const forgot = ref(false)
 const showPassword = ref(false)
+/** زر إنشاء الحساب يختفي حين يُعلم أن التسجيل مغلق فقط؛ وإن فشل السؤال يبقى، وصفحته تعرض الخطأ */
+const portal = useApiState((signal) => $api<PortalInfo>('/portal/info', { signal }), {
+  immediate: true,
+})
 
 const { handleSubmit, isSubmitting } = useForm({
   validationSchema: object({
-    email: string().trim().required().email().label('البريد الإلكتروني'),
+    identifier: string().test('identifier', (value, { createError }) => {
+      const message = loginError(value ?? '')
+      return message ? createError({ message }) : true
+    }),
     password: string().required().label('كلمة المرور'),
   }),
-  initialValues: { email: '', password: '' },
+  initialValues: { identifier: '', password: '' },
 })
 
-const onSubmit = handleSubmit(async (values) => {
+const onSubmit = handleSubmit(async ({ identifier, password }) => {
+  const customer = loginKind(identifier) === 'phone'
   serverError.value = ''
+  forgot.value = false
   try {
-    await login(values.email, values.password)
-    const redirect = route.query.redirect
-    const target =
-      typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')
-        ? redirect
-        : '/'
-    await navigateTo(target, { replace: true })
+    if (customer) {
+      const phone = toLatinDigits(identifier)
+      await $api('/portal/login', { method: 'POST', body: { phone, password } })
+    } else {
+      await login(identifier.trim(), password)
+    }
+    await navigateTo(customer ? '/book' : safeRedirect(route.query.redirect), { replace: true })
   } catch (error) {
-    serverError.value = toApiError(error).message
+    const apiError = toApiError(error)
+    serverError.value = apiError.message
+    forgot.value = customer && apiError.status === 401
   }
 })
 </script>
 
 <template>
   <div class="rounded-3xl bg-surface p-6 shadow-float sm:p-8">
-    <h1 class="text-xl font-extrabold">أهلاً بعودتك</h1>
-    <p class="mt-1 text-[15px] text-fg-muted">سجّل الدخول لإدارة مواعيد الصالون</p>
+    <h1 class="text-xl font-extrabold">تسجيل الدخول</h1>
 
     <ExpandTransition>
       <div
@@ -44,26 +58,35 @@ const onSubmit = handleSubmit(async (values) => {
         role="alert"
         class="mt-5 flex items-start gap-2 rounded-xl bg-danger-soft p-3 text-sm font-semibold text-red-800"
       >
-        <AppIcon name="alert" :size="18" class="mt-0.5" />
-        {{ serverError }}
+        <AppIcon name="alert" :size="18" class="mt-0.5 shrink-0" />
+        <div>
+          <p>{{ serverError }}</p>
+          <p v-if="forgot" class="mt-1 text-fg">
+            {{
+              portal.data.value?.enabled === false
+                ? 'نسيتها؟ تواصل مع الصالون.'
+                : 'نسيتها؟ أنشئ حساباً جديداً برقمك نفسه، ويراجعه الصالون.'
+            }}
+          </p>
+        </div>
       </div>
     </ExpandTransition>
 
-    <form class="mt-6 flex flex-col gap-4" novalidate @submit="onSubmit">
-      <FormField
-        v-slot="{ field, id, invalid, describedBy }"
-        name="email"
-        label="البريد الإلكتروني"
-      >
+    <form class="mt-5 flex flex-col gap-4" novalidate @submit="onSubmit">
+      <FormField v-slot="{ field, id, invalid, describedBy }" name="identifier" label="رقم الهاتف">
+        <!-- لوحة email لا tel: الطاقم يكتب بريده في الحقل نفسه، ولوحة الأرقام بلا حروف -->
         <AppInput
           :id="id"
           v-bind="field"
-          type="email"
           dir="ltr"
           inputmode="email"
+          autocapitalize="none"
+          spellcheck="false"
           autocomplete="username"
-          placeholder="name@example.com"
+          maxlength="254"
+          placeholder="09xx xxx xxx"
           :invalid="invalid"
+          :input-class="strongInput(invalid)"
           :aria-describedby="describedBy"
         />
       </FormField>
@@ -75,7 +98,9 @@ const onSubmit = handleSubmit(async (values) => {
           :type="showPassword ? 'text' : 'password'"
           dir="ltr"
           autocomplete="current-password"
+          maxlength="128"
           :invalid="invalid"
+          :input-class="strongInput(invalid)"
           :aria-describedby="describedBy"
         >
           <template #end>
@@ -89,8 +114,20 @@ const onSubmit = handleSubmit(async (values) => {
       </AppButton>
     </form>
 
-    <p class="mt-6 text-center text-sm text-fg-muted">
-      لا تملك حساباً؟ الحسابات يُنشئها مدير الصالون فقط.
-    </p>
+    <ExpandTransition>
+      <div v-if="portal.data.value || portal.error.value" class="mt-6 border-t border-line pt-5">
+        <AppButton
+          v-if="portal.data.value?.enabled !== false"
+          to="/book/register"
+          variant="secondary"
+          size="lg"
+          class="border-fg-subtle"
+          block
+        >
+          زبون جديد؟ أنشئ حساباً
+        </AppButton>
+        <p v-else class="text-center text-sm text-fg-muted">لا تملك حساباً؟ تواصل مع الصالون.</p>
+      </div>
+    </ExpandTransition>
   </div>
 </template>

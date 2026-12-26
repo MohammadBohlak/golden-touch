@@ -23,10 +23,29 @@ if(type==='popstate'&&listener&&wrappers.has(listener))listener=wrappers.get(lis
 return remove.call(this,type,listener,options)};
 })();`
 
+/**
+ * ترويسات حماية الصفحات (الـ API له helmet). بلا قيد على السكربتات: Nuxt يضمّن بياناته وPOPSTATE_GATE
+ * داخل الصفحة. المتصفح يهمل HSTS على http، فلا تؤثر على التشغيل المحلي.
+ */
+const SECURITY_HEADERS = {
+  'content-security-policy':
+    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'same-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  'strict-transport-security': 'max-age=31536000',
+}
+
+/** الشعار والأيقونات بلا بصمة في الاسم: أسبوع لا سنة. sw.js يبقى no-store كي يصل تحديثه فوراً */
+const IMAGE_CACHE = { headers: { 'cache-control': 'public, max-age=604800' } }
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-10-01',
   ssr: true,
   devtools: { enabled: false },
+  // بلا هذا يتوقف أول بناء في الطرفية منتظراً جواب سؤال المشاركة
+  telemetry: false,
 
   modules: ['@pinia/nuxt', '@nuxt/fonts', '@nuxt/eslint'],
   css: ['~/assets/css/main.css'],
@@ -75,11 +94,18 @@ export default defineNuxtConfig({
   runtimeConfig: {
     // خاص بالخادم: عنوان الـ API الذي تُمرَّر إليه /api/** (قابل للتغيير وقت التشغيل عبر NUXT_API_BASE_URL)
     apiBaseUrl: process.env.API_BASE_URL || 'http://localhost:4000',
+    // ترويسة يكتبها وسيط الاستضافة بعنوان الزائر (NUXT_CLIENT_IP_HEADER). فارغة = عنوان الاتصال.
+    // يضبطها scripts/start-prod.mjs على Render فقط: حيث لا وسيط يستبدلها يكتبها الزائر بنفسه
+    clientIpHeader: '',
   },
 
   routeRules: {
     // صفحات لوحة داخلية: لا كاش على مستوى CDN
-    '/**': { headers: { 'cache-control': 'no-store' } },
+    '/**': { headers: { 'cache-control': 'no-store', ...SECURITY_HEADERS } },
+    '/logo.webp': IMAGE_CACHE,
+    '/favicon.png': IMAGE_CACHE,
+    '/apple-touch-icon.png': IMAGE_CACHE,
+    '/icon-192.png': IMAGE_CACHE,
     '/_nuxt/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
   },
 

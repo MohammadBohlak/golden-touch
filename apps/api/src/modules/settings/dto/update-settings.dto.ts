@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -14,6 +15,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator'
+import { IsDialablePhone } from '../../../common/validators/is-dialable-phone.validator'
 import { TIME_PATTERN } from '../../../common/validators/is-date-only.validator'
 
 export const SLOT_OPTIONS = [5, 10, 15, 20, 30, 60]
@@ -60,4 +62,27 @@ export class UpdateSettingsDto {
   @Min(0, { each: true })
   @Max(6, { each: true })
   daysOff?: number[]
+
+  @ApiPropertyOptional({ description: 'فتح بوابة تسجيل الزبائن أو إغلاقها' })
+  @IsOptional()
+  @IsBoolean({ message: 'قيمة تفعيل البوابة غير صالحة' })
+  customerPortalEnabled?: boolean
+
+  @ApiPropertyOptional({
+    description: 'حجز الزبائن المقبولين لأنفسهم. الإغلاق يمنع الحجز الجديد فقط',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'قيمة تفعيل الحجز غير صالحة' })
+  customerBookingEnabled?: boolean
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: '0991234567',
+    description: 'رقم واتساب لطلبات التسجيل، يراه كل من يقدّم طلباً. فارغ أو null = لا يظهر الزر',
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value))
+  @IsOptional()
+  @IsDialablePhone({ message: 'اكتب رقم واتساب كاملاً، مثل 0991234567 أو +963991234567' })
+  portalWhatsapp?: string | null
 }

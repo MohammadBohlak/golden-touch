@@ -15,6 +15,9 @@ coverage/
 .env.*
 !.env.example
 
+# قاعدة النسخة التجريبية المحلية (npm run trial)
+.trial/
+
 # logs & OS
 *.log
 npm-debug.log*

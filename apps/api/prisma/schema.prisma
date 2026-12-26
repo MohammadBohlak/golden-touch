@@ -46,12 +46,15 @@ model User {
   roleId       Int
   role         Role      @relation(fields: [roleId], references: [id])
   lastLoginAt  DateTime? @db.Timestamptz(3)
+  /// آخر ما رآه من أحداث الطاقم (StaffEvent) — ما بعده «جديد» له؛ لا يظهر في الـ API
+  eventsSeenAt DateTime? @db.Timestamptz(3)
   createdAt    DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
 
-  bookingsCreated   Booking[]          @relation("BookingCreatedBy")
-  recurringCreated  RecurringBooking[] @relation("RecurringCreatedBy")
-  pushSubscriptions PushSubscription[]
+  bookingsCreated       Booking[]              @relation("BookingCreatedBy")
+  recurringCreated      RecurringBooking[]     @relation("RecurringCreatedBy")
+  pushSubscriptions     PushSubscription[]
+  registrationsReviewed CustomerRegistration[]
 
   @@index([roleId])
   @@map("users")
@@ -61,18 +64,24 @@ model User {
 
 /// إعدادات الصالون — صف واحد فقط (id = 1)
 model ShopSettings {
-  id          Int      @id @default(1)
-  shopName    String   @default("Golden Touch")
+  id                     Int      @id @default(1)
+  shopName               String   @default("Golden Touch")
   /// HH:mm — بداية الدوام
-  openTime    String   @default("10:00")
+  openTime               String   @default("10:00")
   /// HH:mm — نهاية الدوام (إن كانت أصغر من البداية فهي بعد منتصف الليل)
-  closeTime   String   @default("22:00")
+  closeTime              String   @default("22:00")
   /// دقة شبكة المواعيد بالدقائق
-  slotMinutes Int      @default(15)
-  timezone    String   @default("Asia/Damascus")
+  slotMinutes            Int      @default(15)
+  timezone               String   @default("Asia/Damascus")
   /// أيام العطلة: 0 = الأحد … 6 = السبت
-  daysOff     Int[]    @default([])
-  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  daysOff                Int[]    @default([])
+  /// بوابة تسجيل الزبائن: مغلقة حتى يفتحها المدير
+  customerPortalEnabled  Boolean  @default(false)
+  /// رقم واتساب لطلبات التسجيل، والمدير يغيّره. null = لا يظهر الزر للزبون
+  portalWhatsapp         String?  @default("+963988122608")
+  /// حجز الزبون لنفسه: مفتاح مستقل عن التسجيل، وإغلاقه يمنع الحجز الجديد فقط
+  customerBookingEnabled Boolean  @default(false)
+  updatedAt              DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("shop_settings")
 }
@@ -107,6 +116,7 @@ model Customer {
 
   bookings          Booking[]
   recurringBookings RecurringBooking[]
+  registrations     CustomerRegistration[]
 
   @@index([name])
   @@index([phone])
@@ -117,6 +127,11 @@ enum BookingStatus {
   ACTIVE // قيد العمل
   COMPLETED // مكتمل
   CANCELLED // ملغي
+}
+
+enum BookingSource {
+  STAFF // سجّله الطاقم أو ولّده حجز دوري
+  CUSTOMER // حجزه الزبون من حسابه
 }
 
 model Booking {
@@ -150,10 +165,16 @@ model Booking {
   recurringEdited  Boolean           @default(false)
   /// وقت إرسال إشعار «يبدأ بعد 15 دقيقة» للطاقم (Web Push) — منفصل عن تذكير الزبون؛ لا يظهر في الـ API
   startAlertSentAt DateTime?         @db.Timestamptz(3)
+  source           BookingSource     @default(STAFF)
+  /// معرّف يولّده جهاز الزبون لكل محاولة: إعادة الإرسال تعيد الحجز نفسه — لا يظهر في الـ API
+  clientRequestId  String?           @db.Uuid
   createdAt        DateTime          @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
 
+  staffEvents StaffEvent[]
+
   @@unique([recurringId, occurrenceDate])
+  @@unique([customerId, clientRequestId])
   @@index([recurringId, startAt])
   @@index([startAt])
   @@index([status, startAt])
@@ -223,4 +244,102 @@ model RecurringBookingService {
   @@id([recurringId, position])
   @@index([serviceId])
   @@map("recurring_booking_services")
+}
+
+// ───────────────────────── بوابة الزبون ─────────────────────────
+// docs/CUSTOMER_PORTAL_PLAN.md — الزبون ليس User: بلا دور ولا صلاحيات، وجلسته رمز مستقل عن JWT الطاقم.
+
+enum RegistrationStatus {
+  PENDING // قيد المراجعة
+  APPROVED // مقبول
+  REJECTED // مرفوض مع سبب
+  REVOKED // أُوقف بعد القبول
+}
+
+/// طلب تسجيل = حساب بهاتف وكلمة مرور يدخله صاحبه من عدة أجهزة (CustomerSession).
+/// للزبون أكثر من صف إن نسي كلمة المرور فسجّل من جديد: تعمل كلمة مرور الأحدث قبولاً وحدها.
+/// قيود CHECK في الـ migration: المقبول له customerId، والمرفوض له سبب.
+model CustomerRegistration {
+  id           String             @id @default(uuid()) @db.Uuid
+  /// كما كتبه الزبون — لا يغيّر اسم زبون موجود عند الربط إلا باختيار المدير (useRequestName)
+  name         String
+  phone        String
+  status       RegistrationStatus @default(PENDING)
+  /// يبقى بعد إعادة الإرسال ليراه المراجِع؛ والزبون يراه وهو مرفوض فقط
+  rejectReason String?
+  /// bcrypt. يُفرَّغ حين يُقبل للزبون نفسه طلب أحدث
+  passwordHash String?
+  customerId   String?            @db.Uuid
+  customer     Customer?          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  reviewedById String?            @db.Uuid
+  reviewedBy   User?              @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt   DateTime?          @db.Timestamptz(3)
+  /// يتجدّد بإعادة الإرسال (ترتيب قائمة المراجعة)
+  requestedAt  DateTime           @default(now()) @db.Timestamptz(3)
+  createdAt    DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime           @updatedAt @db.Timestamptz(3)
+
+  sessions CustomerSession[]
+
+  @@index([status, requestedAt])
+  @@index([customerId])
+  @@index([phone])
+  @@map("customer_registrations")
+}
+
+/// جهاز دخل منه الزبون. الخروج يحذف الصف فيبطل الرمز ويُحذف اشتراك إشعاراته معه
+model CustomerSession {
+  id             String               @id @default(uuid()) @db.Uuid
+  registrationId String               @db.Uuid
+  registration   CustomerRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  /// SHA-256 لرمز الجلسة — الرمز نفسه في كوكي الجهاز فقط
+  tokenHash      String               @unique
+  lastSeenAt     DateTime             @default(now()) @db.Timestamptz(3)
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+
+  pushSubscriptions CustomerPushSubscription[]
+
+  @@index([registrationId])
+  @@map("customer_sessions")
+}
+
+/// اشتراك إشعارات جهاز الزبون — منفصل عن اشتراكات الطاقم كي لا يصله إشعار داخلي
+model CustomerPushSubscription {
+  id        String          @id @default(uuid()) @db.Uuid
+  sessionId String          @db.Uuid
+  session   CustomerSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  endpoint  String          @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime        @default(now()) @db.Timestamptz(3)
+
+  @@index([sessionId])
+  @@map("customer_push_subscriptions")
+}
+
+// ───────────────────────── أحداث الطاقم ─────────────────────────
+// docs/CUSTOMER_BOOKING_PLAN.md — مصدر واحد لإشعار الهاتف وشريط الشاشة الرئيسية.
+
+enum StaffEventType {
+  CUSTOMER_BOOKING_CREATED
+  CUSTOMER_BOOKING_CANCELLED
+}
+
+/// يُسجَّل في معاملة الحجز نفسها. بلا اسم ولا هاتف ولا مبلغ: معرّف الحجز فقط.
+model StaffEvent {
+  id        String         @id @default(uuid()) @db.Uuid
+  type      StaffEventType
+  bookingId String         @db.Uuid
+  booking   Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  createdAt DateTime       @default(now()) @db.Timestamptz(3)
+  /// حجز الإرسال: نسخة واحدة من الخادم تفوز
+  claimedAt DateTime?      @db.Timestamptz(3)
+  /// وصل لجهاز واحد على الأقل، أو لم يعد للإشعار معنى
+  pushedAt  DateTime?      @db.Timestamptz(3)
+  attempts  Int            @default(0)
+
+  @@index([createdAt])
+  @@index([pushedAt, createdAt])
+  @@index([bookingId])
+  @@map("staff_events")
 }

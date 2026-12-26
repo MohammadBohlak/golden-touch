@@ -61,6 +61,8 @@ export interface AlertPayload {
   body: string
   /** يمنع تكرار إشعار الحجز نفسه ويستبدل السابق */
   tag: string
+  /** مسار داخلي يفتحه النقر؛ غيابه = الأجندة (/). يتحقق منه sw.js */
+  url?: string
 }
 
 /**

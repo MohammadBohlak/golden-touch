@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ title: 'المزيد' })
 
-const { items } = useNavigation('more')
+const { items, badgeOf } = useNavigation('more')
 const { user, logout } = useAuth()
 const { confirm } = useConfirm()
 
@@ -49,6 +49,7 @@ async function onLogout() {
                 item.description
               }}</span>
             </span>
+            <CountBadge :count="badgeOf(item)" label="طلب معلّق" />
             <AppIcon name="chevron-right" :size="18" class="text-fg-subtle" />
           </NuxtLink>
         </li>

@@ -37,6 +37,9 @@ const apps = [
     env: {
       PORT: publicPort,
       NUXT_API_BASE_URL: process.env.NUXT_API_BASE_URL || `http://127.0.0.1:${apiPort}`,
+      // Render خلف Cloudflare الذي يكتب هذه الترويسة ويستبدل ما أرسله الزائر (RENDER يضبطه Render نفسه)
+      NUXT_CLIENT_IP_HEADER:
+        process.env.NUXT_CLIENT_IP_HEADER ?? (process.env.RENDER ? 'cf-connecting-ip' : ''),
     },
   },
 ]

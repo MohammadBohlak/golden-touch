@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, NotFoundException } from '@nestj
 import { BookingStatus } from '@prisma/client'
 import type { AuthUser } from '../../common/types/auth-user'
 import type { PrismaService } from '../../prisma/prisma.service'
+import type { CustomerNoticesService } from '../customer-notices/customer-notices.service'
 import type { SettingsService } from '../settings/settings.service'
 import { BookingsService } from './bookings.service'
 
@@ -77,6 +78,7 @@ function setup() {
   const service = new BookingsService(
     prisma as unknown as PrismaService,
     settingsService as unknown as SettingsService,
+    { bookingChanged: jest.fn() } as unknown as CustomerNoticesService,
   )
   return { service, prisma }
 }
@@ -461,5 +463,18 @@ describe('BookingsService.findAll — البحث بتوحيد الحروف ال�
       { customerId: { in: ['c1'] } },
       { serviceName: { in: ['حلاقة شعر'] } },
     ])
+  })
+})
+
+describe('BookingsService — سباق على الوقت نفسه', () => {
+  it.each([
+    ['قيد منع التداخل', 'violates exclusion constraint "bookings_no_overlap"'],
+    ['deadlock بين إدراجين', 'PostgresError { code: "40P01", message: "deadlock detected" }'],
+  ])('%s ← 409 برسالة واضحة لا 500', async (_label, message) => {
+    const { service, prisma } = setup()
+    prisma.service.findFirst.mockResolvedValue({ id: 's1', name: 'شعر', durationMinutes: 30 })
+    prisma.booking.create.mockRejectedValue(new Error(message))
+    const dto = { serviceId: 's1', startAt: '2026-10-16T14:00:00.000Z', customerName: 'زبون' }
+    await expect(service.create(dto, STAFF)).rejects.toThrow('تم حجز هذا الوقت للتو')
   })
 })

@@ -19,7 +19,7 @@ const id = useId()
       :class="
         cn(
           'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-(--motion-base) ease-out-soft disabled:opacity-50',
-          model ? 'bg-ink-950' : 'bg-line-strong',
+          model ? 'bg-ink-950' : 'bg-fg-subtle',
         )
       "
       @click="model = !model"

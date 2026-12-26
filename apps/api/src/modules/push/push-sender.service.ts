@@ -17,6 +17,19 @@ export interface SendSummary {
   failed: number
 }
 
+/** بلا مهلة يبقى اتصال متعثّر معلّقاً دقائق، فيتأخر إنذار الموعد ولا تُعاد المحاولة */
+const SEND_TIMEOUT_MS = 10_000
+
+/**
+ * FCM ترفض أحياناً اشتراكاً **جديداً** بـ 410 لثوانٍ ثم تقبله (قيس في المتصفح 2026-12-24). فحذفه عندها
+ * يُسكت الجهاز نهائياً: خلال هذه المدة من إنشائه تُعاد المحاولة ولا يُحذف.
+ */
+const SETTLING_MS = 10 * 60_000
+export const SETTLE_DELAYS_MS = [4_000, 8_000]
+
+const isGone = (status: number) => status === 404 || status === 410
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 /** استجابات تُعاد محاولتها مرة واحدة فوراً: ضغط الخدمة أو عطل مؤقت أو شبكة (status 0) */
 const isTransient = (status: number) => status === 0 || status === 429 || status >= 500
 
@@ -67,11 +80,21 @@ export class PushSenderService implements OnApplicationBootstrap {
       targets.map(async (target) => {
         let status = await this.attempt(target, body, ttlSeconds)
         if (isTransient(status)) status = await this.attempt(target, body, ttlSeconds)
+        for (const delay of SETTLE_DELAYS_MS) {
+          if (!isGone(status) || !(await this.isSettling(target.endpoint))) break
+          await sleep(delay)
+          // حُذف أثناء الانتظار (خروج أو إيقاف وصول): لا إشعار بعده
+          if (!(await this.isSettling(target.endpoint))) break
+          status = await this.attempt(target, body, ttlSeconds)
+        }
 
         if (status >= 200 && status < 300) summary.sent++
-        else if (status === 404 || status === 410) {
-          // الاشتراك انتهى (حُذف التطبيق أو أُلغي الإذن): نحذفه ويعيد المستخدم التفعيل
-          await this.prisma.pushSubscription.deleteMany({ where: { endpoint: target.endpoint } })
+        else if (isGone(status) && !(await this.isSettling(target.endpoint))) {
+          // الاشتراك انتهى (حُذف التطبيق أو أُلغي الإذن): نحذفه ويعيد المستخدم التفعيل.
+          // للمتصفح اشتراك واحد يتشاركه حساب الطاقم وبوابة الزبون، فيسقط من الجدولين معاً
+          const where = { endpoint: target.endpoint }
+          await this.prisma.pushSubscription.deleteMany({ where })
+          await this.prisma.customerPushSubscription.deleteMany({ where })
           summary.removed++
         } else {
           if (status === 403) this.logger.warn('Push rejected (403): check VAPID keys')
@@ -82,13 +105,22 @@ export class PushSenderService implements OnApplicationBootstrap {
     return summary
   }
 
+  /** اشتراك قائم أُنشئ للتو، في أي من الجدولين */
+  private async isSettling(endpoint: string): Promise<boolean> {
+    const where = { endpoint, createdAt: { gte: new Date(Date.now() - SETTLING_MS) } }
+    return (
+      (await this.prisma.pushSubscription.count({ where })) > 0 ||
+      (await this.prisma.customerPushSubscription.count({ where })) > 0
+    )
+  }
+
   /** محاولة واحدة؛ ترجع رمز الحالة (0 = فشل شبكة) */
   private async attempt(target: PushTarget, body: string, ttl: number): Promise<number> {
     try {
       const res = await webpush.sendNotification(
         { endpoint: target.endpoint, keys: { p256dh: target.p256dh, auth: target.auth } },
         body,
-        { TTL: ttl, urgency: 'high' },
+        { TTL: ttl, urgency: 'high', timeout: SEND_TIMEOUT_MS },
       )
       return res.statusCode
     } catch (error) {

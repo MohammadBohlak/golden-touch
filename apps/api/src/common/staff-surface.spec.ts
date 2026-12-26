@@ -1,18 +1,24 @@
 import { RequestMethod } from '@nestjs/common'
-import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants'
+import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants'
 import { STAFF_PERMISSIONS } from '../../prisma/permissions'
 import { AuthController } from '../modules/auth/auth.controller'
 import { BookingsController } from '../modules/bookings/bookings.controller'
 import { CustomersController } from '../modules/customers/customers.controller'
 import { HealthController } from '../modules/health/health.controller'
+import { ApprovedCustomerGuard } from '../modules/portal/approved-customer.decorator'
+import { PortalBookingsController } from '../modules/portal/portal-bookings.controller'
+import { PortalController } from '../modules/portal/portal.controller'
+import { CustomerGuard } from '../modules/portal/customer.guard'
+import { RegistrationsController } from '../modules/registrations/registrations.controller'
 import { PushController } from '../modules/push/push.controller'
 import { RecurringController } from '../modules/recurring/recurring.controller'
 import { RolesController } from '../modules/roles/roles.controller'
 import { ServicesController } from '../modules/services/services.controller'
 import { SettingsController } from '../modules/settings/settings.controller'
+import { StaffEventsController } from '../modules/staff-events/staff-events.controller'
 import { StatsController } from '../modules/stats/stats.controller'
 import { UsersController } from '../modules/users/users.controller'
-import { IS_PUBLIC_KEY } from './decorators/public.decorator'
+import { IS_CUSTOMER_KEY, IS_PUBLIC_KEY } from './decorators/public.decorator'
 import { PERMISSIONS_KEY } from './decorators/permissions.decorator'
 
 /**
@@ -32,12 +38,19 @@ const CONTROLLERS = [
   RecurringController,
   PushController,
   StatsController,
+  PortalController,
+  PortalBookingsController,
+  RegistrationsController,
+  StaffEventsController,
 ]
 
 interface RouteInfo {
   route: string
   permissions: string[]
   isPublic: boolean
+  /** جلسة الزبون (@CustomerRoute) — ليس عاماً ولا للطاقم */
+  isCustomer: boolean
+  guards: unknown[]
 }
 
 function routesOf(controller: new (...args: never[]) => unknown): RouteInfo[] {
@@ -54,12 +67,16 @@ function routesOf(controller: new (...args: never[]) => unknown): RouteInfo[] {
       route: `${RequestMethod[method]} /${[base, path === '/' ? '' : path].filter(Boolean).join('/')}`,
       permissions: (Reflect.getMetadata(PERMISSIONS_KEY, handler) as string[]) ?? classPermissions,
       isPublic: Reflect.getMetadata(IS_PUBLIC_KEY, handler) === true,
+      isCustomer: Reflect.getMetadata(IS_CUSTOMER_KEY, handler) === true,
+      guards: (Reflect.getMetadata(GUARDS_METADATA, handler) as unknown[]) ?? [],
     })
   }
   return routes
 }
 
-const ALL = CONTROLLERS.flatMap((c) => routesOf(c as never))
+const EVERY = CONTROLLERS.flatMap((c) => routesOf(c as never))
+/** مسارات الطاقم والعامة؛ مسارات الزبون فئة مستقلة لها اختبارها */
+const ALL = EVERY.filter((r) => !r.isCustomer)
 const staffCan = (r: RouteInfo) =>
   r.isPublic || r.permissions.every((p) => STAFF_PERMISSIONS.includes(p))
 
@@ -73,7 +90,45 @@ describe('سطح الـ API للمشرف', () => {
       ALL.filter((r) => r.isPublic)
         .map((r) => r.route)
         .sort(),
-    ).toEqual(['GET /health', 'POST /auth/login', 'POST /auth/logout'])
+    ).toEqual([
+      'GET /health',
+      'GET /portal/info',
+      'POST /auth/login',
+      'POST /auth/logout',
+      'POST /portal/login',
+      'POST /portal/registrations',
+    ])
+  })
+
+  it('مسارات جلسة الزبون — بالضبط، وكلها تحت /portal وبحارسها', () => {
+    const customer = EVERY.filter((r) => r.isCustomer)
+    expect(customer.map((r) => r.route).sort()).toEqual([
+      'DELETE /portal/push/subscriptions',
+      'GET /portal/availability',
+      'GET /portal/bookings',
+      'GET /portal/me',
+      'GET /portal/push/public-key',
+      'GET /portal/services',
+      'POST /portal/bookings',
+      'POST /portal/bookings/:id/cancel',
+      'POST /portal/logout',
+      'POST /portal/me/resubmit',
+      'POST /portal/push/subscriptions',
+    ])
+    // العلامة وحدها تتجاوز حارس الطاقم: بلا CustomerGuard يصير المسار مفتوحاً للجميع
+    for (const r of customer) {
+      expect(r.guards).toContain(CustomerGuard)
+      expect(r.isPublic).toBe(false)
+      expect(r.permissions).toEqual([])
+    }
+    // الحجز للمقبول وحده، وبعد التعرّف عليه
+    const booking = customer.filter((r) => /services|availability|bookings/.test(r.route))
+    expect(booking).toHaveLength(5)
+    for (const r of booking) {
+      expect(r.guards.indexOf(ApprovedCustomerGuard)).toBeGreaterThan(
+        r.guards.indexOf(CustomerGuard),
+      )
+    }
   })
 
   it('لا مسار محميّ بلا صلاحية إلا حسابي (me / كلمة المرور)', () => {
@@ -116,9 +171,16 @@ describe('سطح الـ API للمشرف', () => {
         'POST /push/subscriptions',
         'DELETE /push/subscriptions',
         'POST /push/test',
+        'GET /registrations',
+        'GET /registrations/pending-count',
+        'POST /registrations/:id/approve',
+        'POST /registrations/:id/reject',
+        'POST /registrations/:id/revoke',
         'GET /services',
         'GET /services/:id',
         'GET /settings',
+        'GET /staff-events/new',
+        'POST /staff-events/seen',
       ].sort(),
     )
   })

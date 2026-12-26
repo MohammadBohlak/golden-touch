@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { items, isActive } = useNavigation('sidebar')
+const { items, isActive, badgeOf } = useNavigation('sidebar')
 const { user, logout, can } = useAuth()
 const confirmLogout = useConfirm().confirm
 const route = useRoute()
@@ -58,6 +58,7 @@ async function onLogout() {
           >
             <AppIcon :name="item.icon" />
             {{ item.label }}
+            <CountBadge :count="badgeOf(item)" label="طلب معلّق" class="ms-auto" />
           </NuxtLink>
         </li>
       </ul>

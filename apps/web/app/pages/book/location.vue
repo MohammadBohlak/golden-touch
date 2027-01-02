@@ -171,6 +171,16 @@ const MODES = [
               data.contactEmail
             }}</a>
           </p>
+          <!-- شرط خدمة الطريق (FOSSGIS) -->
+          <p>
+            <a
+              href="https://www.openstreetmap.org/fixthemap"
+              target="_blank"
+              rel="noopener"
+              class="font-semibold underline"
+              >الإبلاغ عن خطأ في الخريطة</a
+            >
+          </p>
         </div>
       </div>
     </FadeTransition>

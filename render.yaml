@@ -50,6 +50,6 @@ services:
       - key: VAPID_PRIVATE_KEY
         sync: false
       # صفحة موقع الصالون: بريد تواصل يظهر فيها للجميع، وهو شرط خدمة المسارات المجانية (docs/SHOP_LOCATION_PLAN.md).
-      # يُضبط في لوحة Render لا هنا (المستودع عام). بدونه تبقى الخريطة ولا يُرسم الطريق.
+      # بريد مخصص لهذا وعلني أصلاً، فلا بأس به في مستودع عام. بدونه تبقى الخريطة ولا يُرسم الطريق.
       - key: CONTACT_EMAIL
-        sync: false
+        value: golden.touch.map@gmail.com

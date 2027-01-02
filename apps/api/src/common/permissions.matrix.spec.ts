@@ -42,6 +42,8 @@ const STAFF_MUST_NOT_HAVE = [
   'users.update',
   'users.delete',
   'roles.read',
+  // إشعار الزبائن يمثّل الصالون ولا يُسترد من الهواتف (docs/CUSTOMER_NOTIFICATIONS_PLAN.md N1)
+  'announcements.manage',
 ]
 
 describe('مصفوفة الصلاحيات', () => {

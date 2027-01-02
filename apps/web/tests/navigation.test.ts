@@ -32,6 +32,7 @@ describe('قوائم التنقل حسب الدور', () => {
       'stats',
       'customers',
       'registrations',
+      'announcements',
       'recurring',
       'services',
       'users',
@@ -41,6 +42,7 @@ describe('قوائم التنقل حسب الدور', () => {
     assert.deepEqual(keys(ALL_PERMISSIONS, 'more'), [
       'customers',
       'registrations',
+      'announcements',
       'recurring',
       'services',
       'users',
@@ -71,6 +73,7 @@ describe('قوائم التنقل حسب الدور', () => {
       const visible = keys(STAFF_PERMISSIONS, placement)
       assert.ok(!visible.includes('stats'), `stats في ${placement}`)
       assert.ok(!visible.includes('services'), `services في ${placement}`)
+      assert.ok(!visible.includes('announcements'), `announcements في ${placement}`)
     }
   })
 })
@@ -112,7 +115,7 @@ describe('صفحات التطبيق والصلاحيات', () => {
       .filter(([, permission]) => !hasAnyPermission(STAFF_PERMISSIONS, permission))
       .map(([route]) => route)
       .sort()
-    assert.deepEqual(blocked, ['/services', '/settings', '/stats', '/users'])
+    assert.deepEqual(blocked, ['/announcements', '/services', '/settings', '/stats', '/users'])
   })
 
   it('صلاحية كل عنصر قائمة = صلاحية صفحته (لا صفحة مفتوحة وزرّها مخفي)', () => {

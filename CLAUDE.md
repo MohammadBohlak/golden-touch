@@ -69,7 +69,7 @@
 - **الإغراق:** حدّ لكل عنوان + سقف 100 طلب معلّق. عنوان الزائر من `event.context.clientIp` (`server/middleware/client-ip.ts`) ويُرسَل في التمرير **وفي طلبات SSR**. لا تثق بـ `X-Forwarded-For` الوارد.
 - **بيانات البوابة من المتصفح وحده** (`usePortal`)، لا SSR. و401 في مسارات `portal/` لا يوجّه إلى `/login`.
 - **إشعار النتيجة** (`CustomerPushService`): اشتراك واحد لكل جهاز، يُحذف بالخروج والإيقاف. للمتصفح اشتراك واحد يتشاركه الطاقم والزبون (`utils/push-browser.ts`)، فلا تلغِه من جهة الزبون.
-- `test/portal.e2e-spec.ts` بـ Prisma وهمي يرمي عند أي جدول غير معرَّف. يُشغَّل مع `staff` بالاسم من `apps/api`: `npx jest --config ./test/jest-e2e.json --runInBand portal staff` (**لا** `npm run test:e2e`: يشمل اختباراً يكتب على الإنتاج).
+- `test/portal.e2e-spec.ts` بـ Prisma وهمي يرمي عند أي جدول غير معرَّف. يُشغَّل مع `staff` و`announcements` بالاسم من `apps/api`: `npx jest --config ./test/jest-e2e.json --runInBand portal staff announcements` (**لا** `npm run test:e2e`: يشمل اختباراً يكتب على الإنتاج).
 
 ## حجز الزبون
 
@@ -80,10 +80,22 @@
 - **الرد** حقول مختارة في `toPortalBooking`: بلا سعر ولا ملاحظات ولا سبب إلغاء، ولا أي شيء عن حجوزات غيره. `clientRequestId` داخلي (يمنع التكرار)، و`toBookingView` يحذفه دائماً. `source` هو ما يميّز حجز الزبون.
 - **قفل صف الزبون** `FOR NO KEY UPDATE` في أول المعاملة: `FOR UPDATE` يوقف الطاقم حين يسجّل لنفس الزبون.
 - **إشعار الطاقم** `modules/staff-events/`: الحدث يُسجَّل **داخل معاملة الحجز** (`record(tx, …)`)، ثم `void eventPush.run()`. مصدر واحد لإشعار الهاتف وشريط `CustomerBookingsBanner`، و`User.eventsSeenAt` لكل موظف وحده.
-- **إشعار الزبون** `modules/customer-notices/`: **أي مسار جديد يلغي موعداً أو ينقله أو يحذفه يستدعي `CustomerNoticesService.bookingChanged` بالحال السابق بعد نجاح الحفظ** (وللسلسلة `seriesBefore` ثم `seriesChanged`). ينتظر 10 ثوانٍ ويرسل الأثر الصافي، فلا يصل ما تُراجع عنه. وفعل الزبون نفسه يستدعي `forget`.
+- **إشعار الزبون** `modules/customer-notices/` (يحفظ في الجرس ثم يُرسَل، انظر القسم التالي): **أي مسار جديد يلغي موعداً أو ينقله أو يحذفه يستدعي `CustomerNoticesService.bookingChanged` بالحال السابق بعد نجاح الحفظ** (وللسلسلة `seriesBefore` ثم `seriesChanged`). ينتظر 10 ثوانٍ ويرسل الأثر الصافي، فلا يصل ما تُراجع عنه. وفعل الزبون نفسه يستدعي `forget`.
 - **الواجهة:** المنطق النقي في `utils/portal-booking.ts` و`utils/staff-events.ts`، والحالة في `usePortalBooking`. خطوات الحجز طبقات رجوع عبر `useStepBack`. الصفحة المفتوحة تتحدّث عند وصول إشعار بـ `usePushMessages(بداية الوسم)`: `customer-booking-` للطاقم و`my-booking-` للزبون.
 - `GET /push/devices` (‏`settings.update`) عدد أجهزة الطاقم التي تصلها الإشعارات، لتنبيه الإعدادات.
 - **التطبيق على الإنتاج** بـ `scripts/customer-portal-rollout.mjs` وحده (الـ migrationان معاً في معاملة) **قبل** دفع الكود.
+
+## إشعارات الزبائن
+
+الخطة والقرارات في `docs/CUSTOMER_NOTIFICATIONS_PLAN.md` (N1–N6، T1–T7). المدير يكتب إشعاراً من `/announcements`، ويصل الزبون تذكير تلقائي قبل موعده (`customerReminderMinutes`، ‏0 = متوقف)، وكل ذلك على الهاتف وفي جرس `/book`.
+
+- **جدول واحد** `customer_notifications`، صف لكل زبون: **يُحفظ أولاً ثم يُرسَل**. أي إشعار جديد للزبون يمرّ بـ `CustomerInboxService` ثم `void inboxPush.run()`، لا بـ `PushSenderService` مباشرة. والحفظ لا يعتمد على مفاتيح VAPID. (نتيجة التسجيل مستثناة: صاحبها ليس زبوناً بعد.)
+- **المستلم** صاحب حساب `APPROVED` وحده، والقراءة للزبون لا للجهاز.
+- **الإرسال** (`customer-inbox-push.service.ts`): حجز ذري ودفعات 20 و3 محاولات. ترتيبه من ترتيب قيم `CustomerNotificationType` في المخطط، فلا يُغيَّر.
+- **منع التكرار:** `dedupeKey` للتذكير (يشمل وقت البداية، فالمنقول يُذكَّر به من جديد) وللإعلان، و`requestId` للإرسال من المتصفح. والإرسال يقفل صف `shop_settings` ليثبت حد 3 في اليوم، والمسحوب محسوب منه.
+- **المحتوى** نص فقط، بلا سعر ولا هاتف، و`url` مسار داخلي. السجل أعداد فقط.
+- **الواجهة:** المنطق النقي في `utils/portal-inbox.ts` و`utils/announcements.ts`، والحالة في `usePortalInbox`. التفعيل في `PortalPush` (صفحة «مواعيدي»)، والإيقاف في `PortalPushStop` (آخر صفحة الإشعارات) بكتابة كلمة: قرار صاحب المشروع، فلا زر إيقاف في الواجهة الأولى.
+- **التطبيق على الإنتاج** بـ `scripts/customer-notifications-rollout.mjs` وحده **قبل** دفع الكود (`docs/CUSTOMER_NOTIFICATIONS_ROLLOUT.md`).
 
 ## الواجهة
 

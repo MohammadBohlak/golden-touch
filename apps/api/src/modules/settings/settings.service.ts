@@ -50,6 +50,7 @@ export class SettingsService {
         daysOff: dto.daysOff ? [...dto.daysOff].sort() : undefined,
         customerPortalEnabled: dto.customerPortalEnabled,
         customerBookingEnabled: dto.customerBookingEnabled,
+        customerReminderMinutes: dto.customerReminderMinutes,
         portalWhatsapp:
           dto.portalWhatsapp === undefined ? undefined : normalizePhone(dto.portalWhatsapp),
       },

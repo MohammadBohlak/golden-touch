@@ -17,6 +17,7 @@ import {
 } from 'class-validator'
 import { IsDialablePhone } from '../../../common/validators/is-dialable-phone.validator'
 import { TIME_PATTERN } from '../../../common/validators/is-date-only.validator'
+import { REMINDER_OPTIONS } from '../../customer-inbox/inbox.calc'
 
 export const SLOT_OPTIONS = [5, 10, 15, 20, 30, 60]
 
@@ -74,6 +75,15 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsBoolean({ message: 'قيمة تفعيل الحجز غير صالحة' })
   customerBookingEnabled?: boolean
+
+  @ApiPropertyOptional({
+    enum: REMINDER_OPTIONS,
+    example: 30,
+    description: 'تذكير الزبون صاحب الحساب قبل موعده بالدقائق؛ 0 = متوقف',
+  })
+  @IsOptional()
+  @IsIn(REMINDER_OPTIONS, { message: 'مدة التذكير غير مدعومة' })
+  customerReminderMinutes?: number
 
   @ApiPropertyOptional({
     type: String,

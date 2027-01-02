@@ -60,6 +60,8 @@ export interface ShopSettings {
   portalWhatsapp: string | null
   /** حجز الزبون لنفسه مفتوح */
   customerBookingEnabled: boolean
+  /** تذكير الزبون قبل موعده بالدقائق؛ 0 = متوقف */
+  customerReminderMinutes: number
   today: string
 }
 
@@ -121,6 +123,65 @@ export interface PortalBookings {
   lastServiceId: string | null
   /** سبب تعذّر الحجز الآن (الحد أو الإيقاف)؛ غيابه يعني أن الحجز متاح */
   blocked?: { code: string; message: string }
+}
+
+/** إشعار في جرس الزبون. القراءة للزبون لا للجهاز */
+export interface PortalNotification {
+  id: string
+  type: 'ANNOUNCEMENT' | 'BOOKING_CHANGED' | 'BOOKING_REMINDER'
+  title: string
+  body: string
+  /** مسار داخلي يفتحه النقر */
+  url: string
+  createdAt: string
+  read: boolean
+}
+
+export interface PortalNotifications {
+  items: PortalNotification[]
+  unread: number
+  /** تُمرَّر كما هي في `before` لجلب الأقدم؛ null = لا أقدم */
+  next: string | null
+}
+
+// ───────────────────────── إشعارات المدير للزبائن ─────────────────────────
+
+export interface AnnouncementCustomer {
+  id: string
+  name: string
+  phone: string | null
+  /** له جهاز مفعّلة عليه الإشعارات */
+  push: boolean
+}
+
+export interface AnnouncementAudience {
+  /** أصحاب الحسابات المقبولة وحدهم */
+  customers: AnnouncementCustomer[]
+  remainingToday: number
+  dailyLimit: number
+}
+
+export interface AnnouncementBody {
+  /** معرّف المحاولة: إعادة الإرسال به لا ترسل ثانية */
+  requestId: string
+  title: string
+  body: string
+  audience: 'ALL' | 'SELECTED'
+  /** مع SELECTED فقط */
+  customerIds?: string[]
+}
+
+export interface Announcement {
+  id: string
+  title: string
+  body: string
+  audience: 'ALL' | 'SELECTED'
+  recipients: number
+  /** كم زبوناً قرأه؛ null = سُحب أو مضى عليه 90 يوماً */
+  read: number | null
+  withdrawnAt: string | null
+  createdAt: string
+  createdBy: string | null
 }
 
 /** طلب تسجيل كما يراه المراجِع (`registrations.review`) */

@@ -21,6 +21,7 @@ import request from 'supertest'
 import { PERMISSIONS, STAFF_PERMISSIONS } from '../prisma/permissions'
 import { AppModule } from '../src/app.module'
 import { addDays, toDateString } from '../src/common/utils/time'
+import { CustomerInboxPushService } from '../src/modules/customer-inbox/customer-inbox-push.service'
 import { CustomerNoticesService } from '../src/modules/customer-notices/customer-notices.service'
 import { PushSenderService } from '../src/modules/push/push-sender.service'
 import { PrismaService } from '../src/prisma/prisma.service'
@@ -171,6 +172,7 @@ function freshDb() {
     pushSubs: [] as any[],
     registrations: [] as any[],
     customerSubs: [] as any[],
+    notifications: [] as any[],
     events: [] as any[],
   }
 }
@@ -516,6 +518,7 @@ const fakePrisma: any = {
     },
   },
   customerRegistration: {
+    findFirst: async ({ where }: any) => db.registrations.find((r) => matches(r, where)) ?? null,
     findMany: async (args: any) =>
       page(
         db.registrations.filter((r) => matches(r, args.where)),
@@ -552,10 +555,42 @@ const fakePrisma: any = {
   },
   customerPushSubscription: {
     findMany: async ({ where, select }: any) =>
-      db.customerSubs.filter((s) => ofSession(s, where.session)).map((s) => pick(s, select)),
+      db.customerSubs
+        .filter((s) => ofSession(s, where.session))
+        .map((s) => {
+          const registration = db.registrations.find((r) => r.id === s.registrationId)
+          return pick({ ...s, session: { registration } }, select)
+        }),
     deleteMany: async ({ where }: any) => {
       db.customerSubs = db.customerSubs.filter((s) => !ofSession(s, where.session))
       return { count: 0 }
+    },
+  },
+  customerNotification: {
+    create: async ({ data }: any) => {
+      db.notifications.push({
+        id: randomUUID(),
+        readAt: null,
+        claimedBy: null,
+        claimedAt: null,
+        attempts: 0,
+        pushedAt: null,
+        createdAt: new Date(),
+        ...data,
+      })
+    },
+    findMany: async ({ where, select, take }: any) =>
+      db.notifications
+        .filter((n) => matches(n, where))
+        .slice(0, take)
+        .map((n) => pick(n, select)),
+    updateMany: async ({ where, data: { attempts, ...data } }: any) => {
+      const rows = db.notifications.filter((n) => matches(n, where))
+      for (const n of rows) {
+        Object.assign(n, data)
+        if (attempts) n.attempts += attempts.increment
+      }
+      return { count: rows.length }
     },
   },
   $transaction: async (arg: any) => (Array.isArray(arg) ? Promise.all(arg) : arg(fakePrisma)),
@@ -1281,8 +1316,12 @@ describe('مشرف الحجوزات مقابل المدير (e2e بلا قاعد
       const keys = { p256dh: 'p', auth: 'a' }
       db.customerSubs.push({ registrationId: id, lastSeenAt, endpoint: name, ...keys })
     }
-    const sent = async () => {
+    const settle = async () => {
       await notices.flush()
+      await app.get(CustomerInboxPushService).run()
+    }
+    const sent = async () => {
+      await settle()
       return send.mock.calls.map(([targets, payload]) => [
         targets.map((t: any) => t.endpoint),
         payload.title,
@@ -1336,15 +1375,51 @@ describe('مشرف الحجوزات مقابل المدير (e2e بلا قاعد
 
       send.mockClear()
       await staff.post(`/api/bookings/${ID.future}/cancel`).send({}).expect(200)
-      await notices.flush()
+      await settle()
       await staff.post(`/api/bookings/${ID.future}/reopen`).expect(200)
-      await notices.flush()
+      await settle()
       await admin.delete(`/api/bookings/${ID.future}`).expect(200)
       expect((await sent()).map(([, title]) => title)).toEqual([
         'ألغى الصالون موعدك',
         'أعاد الصالون موعدك',
         'ألغى الصالون موعدك',
       ])
+    })
+
+    it('يبقى في الجرس ولو بلا جهاز ولا مفاتيح، ولا يُحفظ لمن لا حساب مقبولاً له', async () => {
+      db.customerSubs = []
+      jest.spyOn(app.get(PushSenderService), 'enabled', 'get').mockReturnValue(false)
+      await staff.post(`/api/bookings/${ID.future}/cancel`).send({}).expect(200)
+      await settle()
+      expect(db.notifications).toHaveLength(1)
+      expect(db.notifications[0]).toMatchObject({
+        type: 'BOOKING_CHANGED',
+        customerId: ID.c1,
+        title: 'ألغى الصالون موعدك',
+        readAt: null,
+      })
+      db.registrations[0].status = 'REVOKED'
+      await staff.post(`/api/bookings/${ID.future}/reopen`).expect(200)
+      await settle()
+      expect(db.notifications).toHaveLength(1)
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('تغيّر أحدث يُسقط ما لم يصل بعد عن الموعد نفسه', async () => {
+      send.mockResolvedValueOnce({ sent: 0, removed: 0, failed: 1 })
+      await staff
+        .patch(`/api/bookings/${ID.future}`)
+        .send({ startAt: at(35).toISOString() })
+        .expect(200)
+      await settle()
+      await staff.post(`/api/bookings/${ID.future}/cancel`).send({}).expect(200)
+      await settle()
+      for (const n of db.notifications) n.claimedAt = null // انقضت مهلة الحجز
+      expect((await sent()).map(([, title]) => title)).toEqual([
+        'تغيّر وقت موعدك',
+        'ألغى الصالون موعدك',
+      ])
+      expect(db.notifications).toHaveLength(2)
     })
 
     it('طلب مرفوض (409) لا يُبلَّغ، وتعطّل الإشعار لا يمسّ الإلغاء', async () => {
@@ -1355,7 +1430,7 @@ describe('مشرف الحجوزات مقابل المدير (e2e بلا قاعد
       expect(await sent()).toEqual([])
       send.mockRejectedValueOnce(new Error('push down'))
       await staff.post(`/api/bookings/${ID.future}/cancel`).send({}).expect(200)
-      await expect(notices.flush()).resolves.toBeUndefined()
+      await expect(settle()).resolves.toBeUndefined()
     })
 
     it('السلسلة الدورية: إشعار واحد للتعديل وواحد للإيقاف، وتعديل بلا أثر على الأوقات صامت', async () => {
@@ -1373,7 +1448,7 @@ describe('مشرف الحجوزات مقابل المدير (e2e بلا قاعد
       await staff.patch(url).send({ notes: 'خاص' }).expect(200)
       expect(await sent()).toEqual([])
       await staff.patch(url).send({ startTime: '13:00' }).expect(200)
-      await notices.flush()
+      await settle()
       await staff.post(`${url}/stop`).expect(200)
       expect(await sent()).toEqual([
         [['mine'], 'تغيّرت مواعيدك الدورية'],

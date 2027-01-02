@@ -17,6 +17,12 @@ const SLOT_OPTIONS = [
   { value: 30, label: 'كل نصف ساعة' },
   { value: 60, label: 'كل ساعة' },
 ]
+const REMINDER_OPTIONS = [
+  { value: 0, label: 'متوقف' },
+  { value: 15, label: 'قبل 15 دقيقة' },
+  { value: 30, label: 'قبل 30 دقيقة' },
+  { value: 60, label: 'قبل ساعة' },
+]
 const TIMEZONES = [
   { value: 'Asia/Damascus', label: 'دمشق (Asia/Damascus)' },
   { value: 'Asia/Beirut', label: 'بيروت (Asia/Beirut)' },
@@ -42,6 +48,7 @@ const { handleSubmit, isSubmitting, resetForm, setErrors, values, setFieldValue,
     daysOff: array(number().required()).max(6, 'لا يمكن أن تكون كل الأيام عطلة'),
     customerPortalEnabled: boolean().required(),
     customerBookingEnabled: boolean().required(),
+    customerReminderMinutes: number().required(),
     portalWhatsapp: string()
       .trim()
       .nullable()
@@ -66,6 +73,7 @@ const { loading, errorMessage, refresh } = useApiState(() => settingsStore.ensur
         daysOff: [...s.daysOff],
         customerPortalEnabled: s.customerPortalEnabled,
         customerBookingEnabled: s.customerBookingEnabled,
+        customerReminderMinutes: s.customerReminderMinutes,
         portalWhatsapp: s.portalWhatsapp ?? '',
       },
     }),
@@ -121,6 +129,7 @@ const onSubmit = handleSubmit(async (form) => {
       daysOff: form.daysOff ?? [],
       customerPortalEnabled: form.customerPortalEnabled,
       customerBookingEnabled: form.customerBookingEnabled,
+      customerReminderMinutes: form.customerReminderMinutes,
       portalWhatsapp: toLatinDigits(form.portalWhatsapp ?? '') || null,
     })
     resetForm({
@@ -299,6 +308,21 @@ const onSubmit = handleSubmit(async (form) => {
               </AppButton>
             </div>
           </ExpandTransition>
+          <FormField
+            v-slot="{ field, id, describedBy }"
+            name="customerReminderMinutes"
+            label="تذكير الزبون بموعده"
+            hint="لمن له حساب، على هاتفه وفي صفحته"
+          >
+            <AppSelect
+              :id="id"
+              :model-value="asNumber(field.modelValue)"
+              :options="REMINDER_OPTIONS"
+              :select-class="strongInput(false)"
+              :aria-describedby="describedBy"
+              @update:model-value="field['onUpdate:modelValue'](Number($event))"
+            />
+          </FormField>
           <FormField
             v-slot="{ field, id, invalid, describedBy }"
             name="portalWhatsapp"

@@ -55,6 +55,7 @@ model User {
   recurringCreated      RecurringBooking[]     @relation("RecurringCreatedBy")
   pushSubscriptions     PushSubscription[]
   registrationsReviewed CustomerRegistration[]
+  announcements         Announcement[]
 
   @@index([roleId])
   @@map("users")
@@ -64,24 +65,26 @@ model User {
 
 /// إعدادات الصالون — صف واحد فقط (id = 1)
 model ShopSettings {
-  id                     Int      @id @default(1)
-  shopName               String   @default("Golden Touch")
+  id                      Int      @id @default(1)
+  shopName                String   @default("Golden Touch")
   /// HH:mm — بداية الدوام
-  openTime               String   @default("10:00")
+  openTime                String   @default("10:00")
   /// HH:mm — نهاية الدوام (إن كانت أصغر من البداية فهي بعد منتصف الليل)
-  closeTime              String   @default("22:00")
+  closeTime               String   @default("22:00")
   /// دقة شبكة المواعيد بالدقائق
-  slotMinutes            Int      @default(15)
-  timezone               String   @default("Asia/Damascus")
+  slotMinutes             Int      @default(15)
+  timezone                String   @default("Asia/Damascus")
   /// أيام العطلة: 0 = الأحد … 6 = السبت
-  daysOff                Int[]    @default([])
+  daysOff                 Int[]    @default([])
   /// بوابة تسجيل الزبائن: مغلقة حتى يفتحها المدير
-  customerPortalEnabled  Boolean  @default(false)
+  customerPortalEnabled   Boolean  @default(false)
   /// رقم واتساب لطلبات التسجيل، والمدير يغيّره. null = لا يظهر الزر للزبون
-  portalWhatsapp         String?  @default("+963988122608")
+  portalWhatsapp          String?  @default("+963988122608")
   /// حجز الزبون لنفسه: مفتاح مستقل عن التسجيل، وإغلاقه يمنع الحجز الجديد فقط
-  customerBookingEnabled Boolean  @default(false)
-  updatedAt              DateTime @updatedAt @db.Timestamptz(3)
+  customerBookingEnabled  Boolean  @default(false)
+  /// تذكير الزبون صاحب الحساب قبل موعده بهذه الدقائق. 0 = متوقف
+  customerReminderMinutes Int      @default(30)
+  updatedAt               DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("shop_settings")
 }
@@ -117,6 +120,7 @@ model Customer {
   bookings          Booking[]
   recurringBookings RecurringBooking[]
   registrations     CustomerRegistration[]
+  notifications     CustomerNotification[]
 
   @@index([name])
   @@index([phone])
@@ -342,4 +346,76 @@ model StaffEvent {
   @@index([pushedAt, createdAt])
   @@index([bookingId])
   @@map("staff_events")
+}
+
+// ───────────────────────── إشعارات الزبون ─────────────────────────
+// docs/CUSTOMER_NOTIFICATIONS_PLAN.md — مصدر واحد للجرس في صفحة الزبون ولإشعار هاتفه.
+
+enum AnnouncementAudience {
+  ALL // كل أصحاب الحسابات المقبولة
+  SELECTED // زبائن اختارهم المدير
+}
+
+/// إشعار كتبه المدير. نسخته عند كل زبون صف في CustomerNotification
+model Announcement {
+  id          String               @id @default(uuid()) @db.Uuid
+  title       String
+  body        String
+  audience    AnnouncementAudience
+  /// معرّف محاولة الإرسال من الصفحة: نقرتان أو إعادة محاولة = إرسال واحد
+  requestId   String               @unique @db.Uuid
+  /// عددهم وقت الإرسال: يبقى صحيحاً بعد حذف النسخ القديمة
+  recipients  Int
+  createdById String?              @db.Uuid
+  createdBy   User?                @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  /// سُحب من الجرس (تُحذف نسخه)؛ ويبقى محسوباً في حد اليوم لأنه ظهر على الهواتف
+  withdrawnAt DateTime?            @db.Timestamptz(3)
+  createdAt   DateTime             @default(now()) @db.Timestamptz(3)
+
+  notifications CustomerNotification[]
+
+  @@index([createdAt])
+  @@index([createdById])
+  @@map("announcements")
+}
+
+enum CustomerNotificationType {
+  ANNOUNCEMENT // كتبه المدير
+  BOOKING_CHANGED // ألغى الصالون موعده أو نقله أو أعاده
+  BOOKING_REMINDER // اقترب موعده
+}
+
+/// إشعار عند زبون واحد. القراءة للزبون لا للجهاز.
+/// قيد CHECK في الـ migration: النوع ANNOUNCEMENT هو ما له announcementId، وهو وحده.
+model CustomerNotification {
+  id             String                   @id @default(uuid()) @db.Uuid
+  type           CustomerNotificationType
+  title          String
+  body           String
+  /// مسار داخلي يفتحه النقر
+  url            String
+  /// وسم الهاتف: الأحدث عن الموعد نفسه يستبدل سابقه على الشاشة، ويبقيان معاً في الجرس
+  tag            String
+  customerId     String                   @db.Uuid
+  customer       Customer                 @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  announcementId String?                  @db.Uuid
+  announcement   Announcement?            @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  /// يمنع التكرار حيث يمكن أن يُولَّد مرتين (التذكير والإعلان)؛ null = لا يتكرر بطبيعته
+  dedupeKey      String?                  @unique
+  readAt         DateTime?                @db.Timestamptz(3)
+  /// بعدها لا يُرسَل للهاتف، ويبقى في الجرس
+  expiresAt      DateTime                 @db.Timestamptz(3)
+  /// حجز الإرسال: نسخة واحدة من الخادم تفوز
+  claimedBy      String?                  @db.Uuid
+  claimedAt      DateTime?                @db.Timestamptz(3)
+  attempts       Int                      @default(0)
+  /// انتهى أمر الهاتف: وصل لجهاز واحد على الأقل، أو لا جهاز لصاحبه
+  pushedAt       DateTime?                @db.Timestamptz(3)
+  createdAt      DateTime                 @default(now()) @db.Timestamptz(3)
+
+  @@index([customerId, createdAt])
+  @@index([announcementId])
+  @@index([pushedAt, expiresAt])
+  @@index([createdAt])
+  @@map("customer_notifications")
 }

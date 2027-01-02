@@ -31,11 +31,14 @@ export const forgetPortalPush = () => saveChoice(false)
 const messageOf = (error: unknown, fallback: string) =>
   error instanceof DOMException ? fallback : toApiError(error).message
 
-/** hidden: المتصفح لا يدعمها (ومنه Safari العادي على iPhone)، أو الخادم بلا مفاتيح، أو تعذّر الجلب */
-export type PortalPushState = 'hidden' | 'off' | 'on' | 'denied'
+/**
+ * hidden: المتصفح لا يدعمها، أو الخادم بلا مفاتيح، أو تعذّر الجلب.
+ * needs-install: ‏iPhone خارج الشاشة الرئيسية، فتُعرض الخطوات مكان الزر.
+ */
+export type PortalPushState = 'hidden' | 'off' | 'on' | 'denied' | 'needs-install'
 
 /**
- * إشعار الزبون بنتيجة طلبه ثم بتغيّر مواعيده: اشتراك واحد وخيار واحد، فمن فعّله قبل القبول يبقى مفعّلاً.
+ * إشعار الزبون بنتيجة طلبه ثم بمواعيده وأخبار الصالون: اشتراك واحد وخيار واحد، فمن فعّله قبل القبول يبقى مفعّلاً.
  * إضافة: كل ما فيه يظهر في الصفحة دونه.
  */
 export function usePortalPush() {
@@ -51,14 +54,19 @@ export function usePortalPush() {
   }
 
   onMounted(async () => {
-    if (browserPushSupport() !== 'ok') return
-    if (Notification.permission === 'denied') {
+    const support = browserPushSupport()
+    if (support === 'unsupported') return
+    if (support === 'ok' && Notification.permission === 'denied') {
       state.value = 'denied'
       return
     }
     try {
       // قبل ظهور الزر: iPhone يشترط أن يكون طلب الإذن أول ما يلي النقرة
       publicKey = (await $api<PushPublicKey>('/portal/push/public-key')).publicKey
+      if (support === 'needs-install') {
+        state.value = 'needs-install'
+        return
+      }
       const chosen = readChoice() && Notification.permission === 'granted'
       // يعيد اشتراكاً ضاع (خروج حساب الطاقم على الجهاز نفسه، تغيّر المفتاح)
       if (chosen) await register()
@@ -87,7 +95,8 @@ export function usePortalPush() {
     }
   }
 
-  async function disable(): Promise<void> {
+  /** true = أُوقفت. والفشل رسالته من هنا */
+  async function disable(): Promise<boolean> {
     busy.value = true
     try {
       const sub = await currentSubscription()
@@ -99,8 +108,10 @@ export function usePortalPush() {
       }
       saveChoice(false)
       state.value = 'off'
+      return true
     } catch (error) {
       toast.error(messageOf(error, 'تعذّر إيقاف الإشعار'))
+      return false
     } finally {
       busy.value = false
     }

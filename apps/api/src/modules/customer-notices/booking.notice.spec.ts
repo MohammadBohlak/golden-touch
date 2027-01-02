@@ -1,4 +1,4 @@
-import { bookingNotice, BookingState, MAX_TTL_SECONDS, seriesNotice } from './booking.notice'
+import { bookingNotice, BookingState, seriesNotice } from './booking.notice'
 
 const TZ = 'Asia/Damascus'
 const NOW = new Date('2026-12-24T09:00:00Z')
@@ -21,28 +21,28 @@ describe('bookingNotice: الأثر الصافي على الزبون', () => {
       null,
       booking({ customerId: 'c2', startAt: at('2026-12-27T13:30:00Z') }),
     ]) {
-      const { payload, ttl } = of(booking(), after)!
-      expect(payload).toMatchObject({
+      const notice = of(booking(), after)!
+      expect(notice).toMatchObject({
         title: 'ألغى الصالون موعدك',
         tag: 'my-booking-b1',
         url: '/book',
       })
-      expect(payload.body).toMatch(/^شعر · السبت.*4:30/)
-      expect(ttl).toBe(52.5 * 3600)
+      expect(notice.body).toMatch(/^شعر · السبت.*4:30/)
+      expect(notice.expiresAt).toEqual(booking().startAt)
     }
   })
 
   it('نقل: الوقت الجديد أولاً ثم القديم، ويُختصر القديم في اليوم نفسه', () => {
     const sameDay = of(booking(), booking({ startAt: at('2026-12-26T15:00:00Z') }))!
-    expect(sameDay.payload.title).toBe('تغيّر وقت موعدك')
-    expect(sameDay.payload.body).toMatch(/^شعر · السبت.*6:00.*\nبدلاً من 4:30/)
+    expect(sameDay.title).toBe('تغيّر وقت موعدك')
+    expect(sameDay.body).toMatch(/^شعر · السبت.*6:00.*\nبدلاً من 4:30/)
     const otherDay = of(booking(), booking({ startAt: at('2026-12-28T13:30:00Z') }))!
-    expect(otherDay.payload.body).toMatch(/^شعر · الاثنين.*\nبدلاً من السبت.*4:30/)
+    expect(otherDay.body).toMatch(/^شعر · الاثنين.*\nبدلاً من السبت.*4:30/)
   })
 
   it('ملغى أُعيد: يُبلَّغ بوقته الحالي', () => {
-    const { payload } = of(booking({ status: 'CANCELLED' }), booking())!
-    expect(payload.title).toBe('أعاد الصالون موعدك')
+    const notice = of(booking({ status: 'CANCELLED' }), booking())!
+    expect(notice.title).toBe('أعاد الصالون موعدك')
   })
 
   it('ما لا يعنيه: بلا تغيير، وإكمال، وخدمة أخرى، وموعد مضى', () => {
@@ -57,11 +57,6 @@ describe('bookingNotice: الأثر الصافي على الزبون', () => {
     ).toBeNull()
     expect(of(booking(), booking({ startAt: past }))).toBeNull()
   })
-
-  it('موعد بعيد: العمر لا يتجاوز ما تقبله خدمات Push', () => {
-    const far = booking({ startAt: at('2027-03-01T10:00:00Z') })
-    expect(of(far, null)!.ttl).toBe(MAX_TTL_SECONDS)
-  })
 })
 
 describe('seriesNotice: إشعار واحد للسلسلة', () => {
@@ -74,9 +69,9 @@ describe('seriesNotice: إشعار واحد للسلسلة', () => {
 
   it('تغيّر بعضها أو زالت كلها، وعمره حتى أول موعد زال', () => {
     const changed = seriesNotice(before, [a, c], NOW)!
-    expect(changed.payload.title).toBe('تغيّرت مواعيدك الدورية')
-    expect(changed.ttl).toBe((b.getTime() - NOW.getTime()) / 1000)
-    expect(seriesNotice(before, [], NOW)!.payload.title).toBe('ألغى الصالون مواعيدك الدورية')
+    expect(changed.title).toBe('تغيّرت مواعيدك الدورية')
+    expect(changed.expiresAt).toEqual(b)
+    expect(seriesNotice(before, [], NOW)!.title).toBe('ألغى الصالون مواعيدك الدورية')
   })
 
   it('موعد بدأ قبل الإرسال لا يُعدّ مفقوداً', () => {

@@ -1,5 +1,6 @@
 import type { PrismaService } from '../../prisma/prisma.service'
-import type { PushSenderService } from '../push/push-sender.service'
+import type { CustomerInboxPushService } from '../customer-inbox/customer-inbox-push.service'
+import type { CustomerInboxService } from '../customer-inbox/customer-inbox.service'
 import type { SettingsService } from '../settings/settings.service'
 import type { BookingState } from './booking.notice'
 import { CustomerNoticesService, SETTLE_MS } from './customer-notices.service'
@@ -16,23 +17,23 @@ const booking = (over: Partial<BookingState> = {}): BookingState => ({
 const later = booking({ startAt: new Date('2026-12-26T15:00:00Z') })
 const cancelled = booking({ status: 'CANCELLED' })
 
-function setup(enabled = true) {
-  const prisma = {
-    booking: { findUnique: jest.fn(), findMany: jest.fn() },
-    customerPushSubscription: {
-      findMany: jest.fn().mockResolvedValue([{ endpoint: 'e', p256dh: 'p', auth: 'a' }]),
-    },
+function setup() {
+  const prisma = { booking: { findUnique: jest.fn(), findMany: jest.fn() } }
+  const inbox = {
+    addBookingChange: jest.fn().mockResolvedValue(undefined),
+    dropPush: jest.fn().mockResolvedValue(undefined),
   }
-  const sender = { enabled, send: jest.fn().mockResolvedValue({ sent: 1, removed: 0, failed: 0 }) }
+  const push = { run: jest.fn().mockResolvedValue(undefined) }
   const service = new CustomerNoticesService(
     prisma as unknown as PrismaService,
     {
       get: jest.fn().mockResolvedValue({ timezone: 'Asia/Damascus' }),
     } as unknown as SettingsService,
-    sender as unknown as PushSenderService,
+    inbox as unknown as CustomerInboxService,
+    push as unknown as CustomerInboxPushService,
   )
-  const titles = () => sender.send.mock.calls.map(([, payload]) => payload.title)
-  return { service, prisma, sender, titles }
+  const titles = () => inbox.addBookingChange.mock.calls.map(([, notice]) => notice.title)
+  return { service, prisma, inbox, push, titles }
 }
 
 beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
@@ -53,42 +54,50 @@ describe('CustomerNoticesService: الانتظار ثم الأثر الصافي'
     expect(titles()).toHaveLength(1)
   })
 
-  it('عاد إلى ما كان عليه: لا إشعار ولا استعلام عن الأجهزة', async () => {
-    const { service, prisma, sender } = setup()
+  it('يُحفظ لصاحب الموعد قبل التغيير، ثم يُرسَل للهاتف فوراً', async () => {
+    const { service, prisma, inbox, push } = setup()
+    prisma.booking.findUnique.mockResolvedValue({ ...later, customerId: 'c2' })
+    inbox.addBookingChange.mockImplementation(async () => {
+      expect(push.run).not.toHaveBeenCalled()
+    })
+    service.bookingChanged(booking())
+    await jest.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(inbox.addBookingChange.mock.calls[0][0]).toBe('c1')
+    expect(push.run).toHaveBeenCalledTimes(1)
+  })
+
+  it('عاد إلى ما كان عليه: لا إشعار', async () => {
+    const { service, prisma, titles } = setup()
     prisma.booking.findUnique.mockResolvedValue(booking())
     service.bookingChanged(booking())
     service.bookingChanged(cancelled)
     await jest.advanceTimersByTimeAsync(SETTLE_MS)
-    expect(sender.send).not.toHaveBeenCalled()
-    expect(prisma.customerPushSubscription.findMany).not.toHaveBeenCalled()
+    expect(titles()).toEqual([])
   })
 
   it('إلغاء الزبون بنفسه يُسقط ما ينتظر عن موعده وحده', async () => {
-    const { service, prisma, titles } = setup()
+    const { service, prisma, inbox, titles } = setup()
     prisma.booking.findUnique.mockResolvedValue(cancelled)
     service.bookingChanged(booking())
     service.bookingChanged(booking({ id: 'b2' }))
+    inbox.dropPush.mockRejectedValue(new Error('db'))
     service.forget('b1')
     await jest.advanceTimersByTimeAsync(SETTLE_MS)
     expect(titles()).toHaveLength(1)
+    expect(inbox.dropPush.mock.calls).toEqual([['my-booking-b1']])
   })
 
-  it('إيقاف الخادم يرسل ما ينتظر ولا يعيده المؤقّت', async () => {
-    const { service, prisma, titles } = setup()
+  it('إيقاف الخادم يحفظ ما ينتظر بلا إرسال، ولا يعيده المؤقّت', async () => {
+    const { service, prisma, push, titles } = setup()
     prisma.booking.findUnique.mockResolvedValue(null)
     service.bookingChanged(booking())
     await service.onModuleDestroy()
     await jest.advanceTimersByTimeAsync(SETTLE_MS)
     expect(titles()).toEqual(['ألغى الصالون موعدك'])
+    expect(push.run).not.toHaveBeenCalled()
   })
 
-  it('بلا مفاتيح لا يعمل شيء، وفشل القاعدة لا يصل إلى فعل الطاقم', async () => {
-    const off = setup(false)
-    off.service.bookingChanged(booking())
-    expect(await off.service.seriesBefore('r1')).toBeNull()
-    await jest.advanceTimersByTimeAsync(SETTLE_MS)
-    expect(off.prisma.booking.findUnique).not.toHaveBeenCalled()
-
+  it('فشل القاعدة لا يصل إلى فعل الطاقم', async () => {
     const { service, prisma, titles } = setup()
     prisma.booking.findMany.mockRejectedValue(new Error('db'))
     prisma.booking.findUnique.mockRejectedValue(new Error('db'))

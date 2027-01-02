@@ -1,12 +1,14 @@
 import { RequestMethod } from '@nestjs/common'
 import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants'
 import { STAFF_PERMISSIONS } from '../../prisma/permissions'
+import { AnnouncementsController } from '../modules/announcements/announcements.controller'
 import { AuthController } from '../modules/auth/auth.controller'
 import { BookingsController } from '../modules/bookings/bookings.controller'
 import { CustomersController } from '../modules/customers/customers.controller'
 import { HealthController } from '../modules/health/health.controller'
 import { ApprovedCustomerGuard } from '../modules/portal/approved-customer.decorator'
 import { PortalBookingsController } from '../modules/portal/portal-bookings.controller'
+import { PortalNotificationsController } from '../modules/portal/portal-notifications.controller'
 import { PortalController } from '../modules/portal/portal.controller'
 import { CustomerGuard } from '../modules/portal/customer.guard'
 import { RegistrationsController } from '../modules/registrations/registrations.controller'
@@ -40,8 +42,10 @@ const CONTROLLERS = [
   StatsController,
   PortalController,
   PortalBookingsController,
+  PortalNotificationsController,
   RegistrationsController,
   StaffEventsController,
+  AnnouncementsController,
 ]
 
 interface RouteInfo {
@@ -107,12 +111,16 @@ describe('سطح الـ API للمشرف', () => {
       'GET /portal/availability',
       'GET /portal/bookings',
       'GET /portal/me',
+      'GET /portal/notifications',
+      'GET /portal/notifications/unread-count',
       'GET /portal/push/public-key',
       'GET /portal/services',
       'POST /portal/bookings',
       'POST /portal/bookings/:id/cancel',
       'POST /portal/logout',
       'POST /portal/me/resubmit',
+      'POST /portal/notifications/:id/read',
+      'POST /portal/notifications/read-all',
       'POST /portal/push/subscriptions',
     ])
     // العلامة وحدها تتجاوز حارس الطاقم: بلا CustomerGuard يصير المسار مفتوحاً للجميع
@@ -121,10 +129,12 @@ describe('سطح الـ API للمشرف', () => {
       expect(r.isPublic).toBe(false)
       expect(r.permissions).toEqual([])
     }
-    // الحجز للمقبول وحده، وبعد التعرّف عليه
-    const booking = customer.filter((r) => /services|availability|bookings/.test(r.route))
-    expect(booking).toHaveLength(5)
-    for (const r of booking) {
+    // الحجز والإشعارات للمقبول وحده، وبعد التعرّف عليه
+    const approved = customer.filter((r) =>
+      /services|availability|bookings|notifications/.test(r.route),
+    )
+    expect(approved).toHaveLength(9)
+    for (const r of approved) {
       expect(r.guards.indexOf(ApprovedCustomerGuard)).toBeGreaterThan(
         r.guards.indexOf(CustomerGuard),
       )
@@ -200,6 +210,10 @@ describe('سطح الـ API للمشرف', () => {
       'DELETE /bookings/:id',
       'DELETE /customers/:id',
       'PATCH /customers/:id',
+      'GET /announcements',
+      'GET /announcements/audience',
+      'POST /announcements',
+      'POST /announcements/:id/withdraw',
     ]) {
       expect(blocked).toContain(route)
     }

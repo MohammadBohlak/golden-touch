@@ -6,6 +6,7 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard'
 import { PermissionsGuard } from './common/guards/permissions.guard'
 import { ResponseTimeInterceptor } from './common/interceptors/response-time.interceptor'
 import { AppConfigModule } from './config/config.module'
+import { AnnouncementsModule } from './modules/announcements/announcements.module'
 import { AuthModule } from './modules/auth/auth.module'
 import { BookingsModule } from './modules/bookings/bookings.module'
 import { CustomersModule } from './modules/customers/customers.module'
@@ -42,6 +43,7 @@ import { PrismaModule } from './prisma/prisma.module'
     PortalModule,
     RegistrationsModule,
     StaffEventsModule,
+    AnnouncementsModule,
   ],
   providers: [
     // الترتيب مهم: التحديد ← المصادقة ← الصلاحيات

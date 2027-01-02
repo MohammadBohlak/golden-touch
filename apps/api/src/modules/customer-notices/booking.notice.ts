@@ -4,10 +4,7 @@
  */
 import type { BookingStatus } from '@prisma/client'
 import { formatDayTime, formatTime, toDateString } from '../../common/utils/time'
-import { AlertPayload, ttlSeconds } from '../push/push-alert.calc'
-
-/** أقصى عمر تقبله خدمات Push (28 يوماً)؛ وموعد يسجّله الصالون قد يكون أبعد منه */
-export const MAX_TTL_SECONDS = 28 * 86_400
+import { bookingTag, type NotificationContent } from '../customer-inbox/inbox.calc'
 
 /** ما يعني الزبون من موعده. بلا سبب إلغاء ولا سعر، فلا يمكن أن يصلا إلى النص */
 export interface BookingState {
@@ -25,21 +22,12 @@ export interface SeriesState {
   times: Date[]
 }
 
-export interface CustomerNotice {
-  payload: AlertPayload
-  ttl: number
-}
-
-const notice = (
-  tag: string,
-  title: string,
-  body: string,
-  /** بعدها لا قيمة للإشعار */
-  until: Date,
-  now: Date,
-): CustomerNotice => ({
-  payload: { title, body, tag: `my-booking-${tag}`, url: '/book' },
-  ttl: Math.min(ttlSeconds(until, now), MAX_TTL_SECONDS),
+const notice = (id: string, title: string, body: string, expiresAt: Date): NotificationContent => ({
+  title,
+  body,
+  tag: bookingTag(id),
+  url: '/book',
+  expiresAt,
 })
 
 /**
@@ -52,28 +40,28 @@ export function bookingNotice(
   after: BookingState | null,
   now: Date,
   timezone: string,
-): CustomerNotice | null {
+): NotificationContent | null {
   const when = (date: Date) => formatDayTime(date, timezone)
   const his = after?.customerId === before.customerId ? after : null
 
   if (before.status === 'CANCELLED') {
     if (his?.status !== 'ACTIVE' || his.startAt <= now) return null
     const body = `${his.serviceName} · ${when(his.startAt)}`
-    return notice(before.id, 'أعاد الصالون موعدك', body, his.startAt, now)
+    return notice(before.id, 'أعاد الصالون موعدك', body, his.startAt)
   }
   if (before.status !== 'ACTIVE') return null
 
   if (!his || his.status === 'CANCELLED') {
     if (before.startAt <= now) return null
     const body = `${before.serviceName} · ${when(before.startAt)}`
-    return notice(before.id, 'ألغى الصالون موعدك', body, before.startAt, now)
+    return notice(before.id, 'ألغى الصالون موعدك', body, before.startAt)
   }
   const moved = his.startAt.getTime() !== before.startAt.getTime()
   if (his.status !== 'ACTIVE' || !moved || his.startAt <= now) return null
   const sameDay = toDateString(his.startAt, timezone) === toDateString(before.startAt, timezone)
   const old = sameDay ? formatTime(before.startAt, timezone) : when(before.startAt)
   const body = `${his.serviceName} · ${when(his.startAt)}\nبدلاً من ${old}`
-  return notice(before.id, 'تغيّر وقت موعدك', body, his.startAt, now)
+  return notice(before.id, 'تغيّر وقت موعدك', body, his.startAt)
 }
 
 /**
@@ -85,7 +73,7 @@ export function seriesNotice(
   /** مواعيد السلسلة القائمة الآن لهذا الزبون */
   after: Date[],
   now: Date,
-): CustomerNotice | null {
+): NotificationContent | null {
   const kept = new Set(after.map(Number))
   const lost = before.times.filter((t) => t > now && !kept.has(Number(t)))
   if (!lost.length) return null
@@ -93,5 +81,5 @@ export function seriesNotice(
   const title = after.some((t) => t > now)
     ? 'تغيّرت مواعيدك الدورية'
     : 'ألغى الصالون مواعيدك الدورية'
-  return notice(before.id, title, 'اضغط لرؤية مواعيدك.', until, now)
+  return notice(before.id, title, 'اضغط لرؤية مواعيدك.', until)
 }

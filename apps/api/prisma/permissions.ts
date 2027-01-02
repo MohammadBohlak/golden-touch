@@ -31,6 +31,7 @@ export const PERMISSIONS: Array<[key: string, description: string]> = [
   ['recurring.manage', 'إنشاء الحجوزات الدورية وتعديلها وإيقافها'],
   ['notifications.receive', 'استقبال إشعارات الحجوزات قبل موعدها'],
   ['registrations.review', 'مراجعة طلبات تسجيل الزبائن'],
+  ['announcements.manage', 'إرسال إشعارات للزبائن وسحبها'],
   ['stats.read', 'عرض الإحصائيات'],
   ['settings.read', 'عرض إعدادات الصالون'],
   ['settings.update', 'تعديل إعدادات الصالون'],

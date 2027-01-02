@@ -37,7 +37,15 @@
 1. الزبون المقبول يختار الخدمة ثم الوقت ثم يؤكّد، فيُحجز موعده فوراً. لا تظهر له الأسعار.
 2. يصل إشعار إلى المدير والمشرف، ويظهر الحجز في شريط أعلى الجدول حتى يُضغط «تمت الرؤية».
 3. الحدود: قبل الموعد بساعة على الأقل، وحتى 14 يوماً، وموعدان قادمان. ويلغي ما حجزه بنفسه حتى ساعتين قبله.
-4. إن ألغى الصالون موعده أو نقله يصله إشعار، إن فعّل الإشعارات من صفحته.
+4. إن ألغى الصالون موعده أو نقله وصله إشعار.
+
+### إشعارات الزبائن
+
+تصل صفحة الزبون دائماً (جرس عليه عدد غير المقروء)، وتصل هاتفه إن فعّل الإشعارات.
+
+1. **إشعار من المدير:** من **إشعارات الزبائن**، إلى كل أصحاب الحسابات أو من يختارهم. 3 في اليوم كحد أقصى. ويمكن سحبه من صفحات الزبائن، لا من هواتفهم.
+2. **تذكير تلقائي** قبل الموعد بـ 30 دقيقة، يُغيَّر أو يُوقف من **الإعدادات ← بوابة الزبائن**.
+3. على iPhone تتطلب إشعارات الهاتف إضافة الموقع إلى الشاشة الرئيسية، والخطوات معروضة في صفحة الزبون.
 
 ## التقنيات
 
@@ -115,7 +123,7 @@ npm run trial
 | `npm run db:studio`                   | Prisma Studio لتصفح البيانات                                    |
 | `npm run format`                      | تنسيق الكود بـ Prettier                                         |
 
-> اختبارات e2e المعزولة (بلا قاعدة بيانات)، من `apps/api`: `npx jest --config ./test/jest-e2e.json --runInBand portal staff`
+> اختبارات e2e المعزولة (بلا قاعدة بيانات)، من `apps/api`: `npx jest --config ./test/jest-e2e.json --runInBand portal staff announcements`
 
 > لا يوجد `db:up` / `db:down` لأن قاعدة البيانات مستضافة على Supabase ولا نستخدم Docker.
 
@@ -130,12 +138,12 @@ golden-touch/
 │  │  │  ├─ config/                التحقق من .env عبر Joi + AppConfig
 │  │  │  ├─ prisma/                PrismaModule + PrismaService
 │  │  │  ├─ common/                decorators · guards · filters · dto · interceptors · utils (توقيت/هاتف)
-│  │  │  └─ modules/               auth · users · roles · health · settings · services · customers · bookings · recurring · stats · push · portal · registrations · staff-events · customer-notices
+│  │  │  └─ modules/               auth · users · roles · health · settings · services · customers · bookings · recurring · stats · push · portal · registrations · staff-events · customer-notices · customer-inbox · announcements
 │  │  └─ test/                     e2e
 │  └─ web/                         Nuxt 4
 │     ├─ app/
 │     │  ├─ assets/css/main.css    نظام التصميم (ألوان الهوية + الأسماء الدلالية)
-│     │  ├─ components/            ui · layout · bookings · recurring · stats · customers · services · users · portal · registrations
+│     │  ├─ components/            ui · layout · bookings · recurring · stats · customers · services · users · portal · registrations · announcements
 │     │  ├─ composables/           useApiState · useAuth · usePermission · useToast · useConfirm …
 │     │  ├─ config/navigation.ts   عناصر القوائم + صلاحية كل عنصر
 │     │  ├─ layouts/               default (شريط جانبي/سفلي) · auth · portal (الزبون)

@@ -40,9 +40,12 @@ const cancelHint = computed(() => {
       />
       <LoadingState v-else-if="!list" key="loading" variant="spinner" />
       <div v-else key="list" class="flex flex-col gap-4">
-        <div>
-          <h1 tabindex="-1" class="text-xl font-extrabold outline-none">مواعيدي</h1>
-          <p class="text-[15px] wrap-anywhere text-fg-muted">{{ name }}</p>
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h1 tabindex="-1" class="text-xl font-extrabold outline-none">مواعيدي</h1>
+            <p class="text-[15px] wrap-anywhere text-fg-muted">{{ name }}</p>
+          </div>
+          <PortalBell />
         </div>
 
         <FadeTransition>

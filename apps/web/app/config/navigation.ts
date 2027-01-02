@@ -67,6 +67,15 @@ export const NAVIGATION: NavItem[] = [
     badge: 'registrations',
   },
   {
+    key: 'announcements',
+    label: 'إشعارات الزبائن',
+    description: 'رسالة تصل هواتف الزبائن وصفحاتهم',
+    icon: 'bell',
+    to: '/announcements',
+    permission: 'announcements.manage',
+    placement: ['sidebar', 'more'],
+  },
+  {
     key: 'recurring',
     label: 'الحجوزات الدورية',
     description: 'مواعيد الزبائن المتكررة',

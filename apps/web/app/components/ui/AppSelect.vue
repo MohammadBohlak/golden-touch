@@ -5,6 +5,7 @@ defineProps<{
   options: { value: string | number; label: string }[]
   invalid?: boolean
   placeholder?: string
+  selectClass?: string
 }>()
 
 const model = defineModel<string | number | null | undefined>()
@@ -26,6 +27,7 @@ const rest = computed(() => {
           'h-12 w-full appearance-none rounded-xl border bg-surface ps-3.5 pe-10 text-base text-fg',
           'focus:border-gold-500 focus:ring-2 focus:ring-gold-200 focus:outline-none',
           invalid ? 'border-danger' : 'border-line-strong',
+          selectClass,
         )
       "
     >

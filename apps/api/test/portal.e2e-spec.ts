@@ -24,6 +24,8 @@ import { MAX_ACCOUNTS, PHONE_LIMIT } from '../src/modules/portal/customer-login.
 import { MAX_PENDING } from '../src/modules/portal/portal.service'
 import { MAX_SESSIONS } from '../src/modules/portal/portal-session.service'
 import { DAY_MS, PORTAL_COOKIE, SESSION_MAX_IDLE_DAYS } from '../src/modules/portal/portal.session'
+import { CustomerInboxPushService } from '../src/modules/customer-inbox/customer-inbox-push.service'
+import { PAGE_SIZE } from '../src/modules/customer-inbox/customer-inbox.service'
 import { CustomerNoticesService } from '../src/modules/customer-notices/customer-notices.service'
 import { PushSenderService } from '../src/modules/push/push-sender.service'
 import { generatePortalToken, hashPortalToken } from '../src/modules/portal/portal.token'
@@ -71,6 +73,7 @@ const freshDb = () => ({
     customerPortalEnabled: true,
     portalWhatsapp: null as string | null,
     customerBookingEnabled: true,
+    customerReminderMinutes: 30,
     updatedAt: new Date(),
   },
   registrations: [] as any[],
@@ -89,6 +92,7 @@ const freshDb = () => ({
   ] as any[],
   bookings: [] as any[],
   events: [] as any[],
+  notifications: [] as any[],
   /** ترتيب ما جرى داخل معاملة الحجز */
   log: [] as string[],
 })
@@ -107,6 +111,7 @@ const matches = (row: any, where: object) =>
       if (op === 'gt') return row[key] > arg
       if (op === 'gte') return row[key] >= arg
       if (op === 'lt') return row[key] < arg
+      if (op === 'lte') return row[key] <= arg
       throw new Error(`fake prisma: عامل غير مدعوم ${op}`)
     })
   })
@@ -130,6 +135,26 @@ const booking = (over: Record<string, any> = {}): any => ({
   createdAt: new Date(),
   ...over,
   endAt: over.endAt ?? new Date(over.startAt.getTime() + 30 * 60_000),
+})
+
+const notification = (over: Record<string, any> = {}): any => ({
+  id: randomUUID(),
+  type: 'ANNOUNCEMENT',
+  customerId: randomUUID(),
+  title: 'عطلة',
+  body: 'الصالون مغلق غداً.',
+  url: '/book/notifications',
+  tag: 'announcement-1',
+  announcementId: randomUUID(),
+  dedupeKey: null,
+  readAt: null,
+  expiresAt: new Date(Date.now() + DAY_MS),
+  claimedBy: null,
+  claimedAt: null,
+  attempts: 0,
+  pushedAt: null,
+  createdAt: new Date(),
+  ...over,
 })
 
 const registrationOf = (session: any) =>
@@ -163,6 +188,7 @@ const tables: Record<string, any> = {
       db.registrations.push(row)
       return { ...row }
     },
+    findFirst: async ({ where }: any) => db.registrations.find((r) => matches(r, where)) ?? null,
     findMany: async ({ where, select }: any) =>
       db.registrations.filter((r) => matches(r, where)).map((r) => pick(r, select)),
     updateMany: async ({ where, data }: any) => {
@@ -206,6 +232,28 @@ const tables: Record<string, any> = {
     },
     deleteMany: async ({ where }: any) => {
       db.subs = db.subs.filter((s) => !matches(s, where))
+    },
+  },
+  customerNotification: {
+    create: async ({ data }: any) => {
+      db.notifications.push(notification(data))
+    },
+    findFirst: async ({ where }: any) => db.notifications.find((n) => matches(n, where)) ?? null,
+    /** الأحدث أولاً ثم المعرّف، كما تطلبه صفحة الجرس */
+    findMany: async ({ where, select, take }: any) =>
+      db.notifications
+        .filter((n) => matches(n, where))
+        .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1))
+        .slice(0, take)
+        .map((n) => pick(n, select)),
+    count: async ({ where }: any) => db.notifications.filter((n) => matches(n, where)).length,
+    updateMany: async ({ where, data: { attempts, ...data } }: any) => {
+      const rows = db.notifications.filter((n) => matches(n, where))
+      for (const n of rows) {
+        Object.assign(n, data)
+        if (attempts) n.attempts += attempts.increment
+      }
+      return { count: rows.length }
     },
   },
   service: {
@@ -839,7 +887,11 @@ describe('حجز الزبون', () => {
     const sender = app.get(PushSenderService)
     jest.spyOn(sender, 'enabled', 'get').mockReturnValue(true)
     const send = jest.spyOn(sender, 'send').mockResolvedValue({ sent: 1, removed: 0, failed: 0 })
-    tables.customerPushSubscription.findMany = async () => [{ endpoint: 'e' }]
+    tables.customerPushSubscription.findMany = async ({ where }: any) =>
+      where.session.registration.customerId.in.map((customerId: string) => ({
+        endpoint: 'e',
+        session: { registration: { customerId } },
+      }))
     tables.booking.findUnique = tables.booking.findFirst
     try {
       const c = await approved()
@@ -851,6 +903,7 @@ describe('حجز الزبون', () => {
         if (time === first) await c.cancel(db.bookings[0].id).expect(200)
       }
       await notices.flush()
+      await app.get(CustomerInboxPushService).run()
       expect(send.mock.calls.map(([, payload]) => payload.tag)).toEqual([
         `my-booking-${db.bookings[1].id}`,
       ])
@@ -1157,6 +1210,134 @@ describe('حجز الزبون', () => {
   })
 })
 
+describe('إشعارات الزبون (الجرس)', () => {
+  /** زبون مقبول، وما وصله بالترتيب من الأحدث */
+  const approved = async (count = 0) => {
+    const cookie = await signUp()
+    const customerId = randomUUID()
+    Object.assign(db.registrations.at(-1), { status: 'APPROVED', customerId })
+    const mine = Array.from({ length: count }, (_, i) =>
+      notification({
+        customerId,
+        title: `إشعار ${i}`,
+        createdAt: new Date(Date.now() - (i + 1) * 60_000),
+      }),
+    )
+    db.notifications.push(...mine)
+    const call = (method: 'get' | 'post', path = '', body?: object) => {
+      const url = `/api/portal/notifications${path}`
+      return (method === 'get' ? http().get(url) : http().post(url))
+        .set('X-Forwarded-For', `10.6.${(ip >> 8) & 255}.${ip++ & 255}`)
+        .set('Cookie', cookie)
+        .send(body)
+    }
+    return { customerId, mine, call, row: db.registrations.at(-1) }
+  }
+  const unread = async (c: Awaited<ReturnType<typeof approved>>) =>
+    (await c.call('get', '/unread-count').expect(200)).body
+
+  it('الأحدث أولاً بحقول مختارة، بلا إشعارات غيره ولا حال الإرسال', async () => {
+    db.notifications.push(notification({ title: 'لغيره' }))
+    const c = await approved(2)
+    c.mine[1].readAt = new Date()
+    const { body } = await c.call('get').expect(200)
+    expect(body).toEqual({
+      items: c.mine.map((n, i) => ({
+        id: n.id,
+        type: 'ANNOUNCEMENT',
+        title: `إشعار ${i}`,
+        body: n.body,
+        url: '/book/notifications',
+        createdAt: n.createdAt.toISOString(),
+        read: i === 1,
+      })),
+      unread: 1,
+      next: null,
+    })
+    expect(await unread(c)).toEqual({ unread: 1 })
+  })
+
+  it('الصفحات تغطي الكل مرة واحدة، ولو حُفظت كلها في اللحظة نفسها', async () => {
+    const c = await approved(PAGE_SIZE * 2 + 3)
+    for (const n of c.mine) n.createdAt = c.mine[0].createdAt
+    const seen: string[] = []
+    let next: string | null = ''
+    for (let pages = 0; next !== null; pages++) {
+      expect(pages).toBeLessThan(3)
+      const query: string = next && `?before=${encodeURIComponent(next)}`
+      const { body } = await c.call('get', query).expect(200)
+      seen.push(...body.items.map((n: any) => n.id))
+      next = body.next
+    }
+    expect(seen).toHaveLength(c.mine.length)
+    expect(new Set(seen)).toEqual(new Set(c.mine.map((n) => n.id)))
+  })
+
+  it('صفحة ممتلئة بالضبط لا تعد بأقدم منها', async () => {
+    const c = await approved(PAGE_SIZE)
+    expect((await c.call('get').expect(200)).body.next).toBeNull()
+  })
+
+  it('التعليم: ينقص العدد، وتكراره بلا أثر، ولا يمسّ غيره', async () => {
+    const c = await approved(3)
+    const url = `/${c.mine[0].id}/read`
+    expect((await c.call('post', url).expect(200)).body).toEqual({ unread: 2 })
+    const first = c.mine[0].readAt
+    expect((await c.call('post', url).expect(200)).body).toEqual({ unread: 2 })
+    expect(c.mine[0].readAt).toBe(first)
+  })
+
+  it('إشعار زبون آخر 404 مطابق للمعدوم، ولا يصير مقروءاً', async () => {
+    const other = notification()
+    db.notifications.push(other)
+    const c = await approved(1)
+    const stolen = await c.call('post', `/${other.id}/read`).expect(404)
+    const missing = await c.call('post', `/${randomUUID()}/read`).expect(404)
+    expect(stolen.body).toEqual(missing.body)
+    expect(other.readAt).toBeNull()
+    await c.call('post', '/x/read').expect(400)
+  })
+
+  it('تعليم الكل: ما وصل بعد المعروض يبقى غير مقروء، وإشعارات غيره لا تُمسّ', async () => {
+    const other = notification({ createdAt: new Date(0) })
+    db.notifications.push(other)
+    const c = await approved(3)
+    const upTo = c.mine[1].createdAt.toISOString()
+    const { body } = await c.call('post', '/read-all', { upTo }).expect(200)
+    expect(body).toEqual({ unread: 1 })
+    expect(c.mine.map((n) => n.readAt !== null)).toEqual([false, true, true])
+    expect(other.readAt).toBeNull()
+  })
+
+  it.each([
+    ['get', '?before=x', undefined, 'before'],
+    ['get', `?before=2027-W01-1_${randomUUID()}`, undefined, 'before'],
+    ['get', '?before=a&before=b', undefined, 'before'],
+    ['post', '/read-all', {}, 'upTo'],
+    ['post', '/read-all', { upTo: '2027-01-02' }, 'upTo'],
+    ['post', '/read-all', { upTo: { gt: 0 } }, 'upTo'],
+  ] as const)('%s %s يرفض %j', async (method, path, body, field) => {
+    const c = await approved(1)
+    const res = await c.call(method, path, body).expect(400)
+    expect(Object.keys(res.body.errors)).toEqual([field])
+    expect(await unread(c)).toEqual({ unread: 1 })
+  })
+
+  it('المقبول وحده، والإيقاف يسري من الطلب التالي. وإغلاق التسجيل والحجز لا يمسّه', async () => {
+    const c = await approved(1)
+    Object.assign(db.settings, { customerPortalEnabled: false, customerBookingEnabled: false })
+    await c.call('get').expect(200)
+    for (const status of ['PENDING', 'REJECTED', 'REVOKED']) {
+      c.row.status = status
+      await c.call('get').expect(403)
+      await c.call('get', '/unread-count').expect(403)
+      await c.call('post', `/${c.mine[0].id}/read`).expect(403)
+      await c.call('post', '/read-all', { upTo: new Date().toISOString() }).expect(403)
+    }
+    expect(c.mine[0].readAt).toBeNull()
+  })
+})
+
 describe('الفصل بين الطاقم والزبون', () => {
   /** كل المسارات المسجَّلة فعلاً في Express، فمسار جديد يدخل الفحص وحده */
   const allRoutes = (): { method: string; path: string }[] =>
@@ -1206,6 +1387,10 @@ describe('الفصل بين الطاقم والزبون', () => {
       ['get', '/api/portal/bookings'],
       ['post', '/api/portal/bookings'],
       ['post', `/api/portal/bookings/${randomUUID()}/cancel`],
+      ['get', '/api/portal/notifications'],
+      ['get', '/api/portal/notifications/unread-count'],
+      ['post', '/api/portal/notifications/read-all'],
+      ['post', `/api/portal/notifications/${randomUUID()}/read`],
     ] as const
     for (const [method, path] of routes) {
       const call = () => http()[method](path).set('X-Forwarded-For', '10.4.0.1')
@@ -1243,6 +1428,11 @@ describe('إعدادات البوابة', () => {
     await patch(staff, { portalWhatsapp: UNKNOWN }).expect(403)
     await patch(staff, { customerPortalEnabled: false }).expect(403)
     await patch(staff, { customerBookingEnabled: false }).expect(403)
+    await patch(staff, { customerReminderMinutes: 0 }).expect(403)
+    for (const minutes of [0, 60]) {
+      const { body } = await patch(admin, { customerReminderMinutes: minutes }).expect(200)
+      expect(body.customerReminderMinutes).toBe(minutes)
+    }
     expect(db.settings.customerBookingEnabled).toBe(true)
     const off = await patch(admin, { customerBookingEnabled: false }).expect(200)
     expect(off.body.customerBookingEnabled).toBe(false)
@@ -1263,6 +1453,8 @@ describe('إعدادات البوابة', () => {
     [{ portalWhatsapp: 5 }, 'portalWhatsapp'],
     [{ customerPortalEnabled: 'yes' }, 'customerPortalEnabled'],
     [{ customerBookingEnabled: 1 }, 'customerBookingEnabled'],
+    [{ customerReminderMinutes: 45 }, 'customerReminderMinutes'],
+    [{ customerReminderMinutes: '30' }, 'customerReminderMinutes'],
   ])('يرفض %j', async (body, field) => {
     const res = await patch((await login('admin')).cookie, body).expect(400)
     expect(Object.keys(res.body.errors)).toEqual([field])

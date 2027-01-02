@@ -33,7 +33,9 @@ const SECURITY_HEADERS = {
   'x-frame-options': 'DENY',
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'same-origin',
-  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  // الموقع للصفحات نفسها: المدير يحدّد موقع الصالون والزبون يتبع الطريق إليه. ولكل الصفحات لأن
+  // التنقل داخل التطبيق لا يعيد قراءة الترويسة
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(self)',
   'strict-transport-security': 'max-age=31536000',
 }
 

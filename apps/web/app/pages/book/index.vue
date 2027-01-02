@@ -4,7 +4,7 @@ import type { PortalMe } from '~/types/api'
 definePageMeta({ layout: 'portal', title: 'حسابي' })
 
 const portal = usePortal()
-const { me, view, shopName, enabled, stale, errorMessage, loading } = portal
+const { me, view, shopName, enabled, located, stale, errorMessage, loading } = portal
 let leaving = false
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -62,6 +62,7 @@ async function leave() {
         v-else-if="view === 'approved' && me"
         key="approved"
         :name="me.name"
+        :located="located"
         @leave="leave"
         @outdated="portal.reload"
       />
@@ -110,6 +111,7 @@ async function leave() {
             اطلب القبول عبر واتساب
           </AppButton>
           <PortalPush v-if="view === 'pending'" about="result" />
+          <PortalLocationLink v-if="view === 'pending'" :located="located" />
           <dl class="divide-y divide-line rounded-2xl border border-line px-4">
             <div class="flex items-center justify-between gap-4 py-3">
               <dt class="text-sm text-fg-muted">الاسم</dt>

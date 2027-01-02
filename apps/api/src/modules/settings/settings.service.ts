@@ -3,9 +3,13 @@ import type { ShopSettings } from '@prisma/client'
 import { normalizePhone } from '../../common/utils/phone'
 import { isValidTimeZone, toDateString } from '../../common/utils/time'
 import { PrismaService } from '../../prisma/prisma.service'
+import { type Coordinates, roundCoordinates, shopLocation } from '../../common/utils/geo'
 import { UpdateSettingsDto } from './dto/update-settings.dto'
 
-export type SettingsDto = Omit<ShopSettings, 'id' | 'updatedAt'> & { today: string }
+export type SettingsDto = Omit<ShopSettings, 'id' | 'updatedAt' | 'latitude' | 'longitude'> & {
+  location: Coordinates | null
+  today: string
+}
 
 @Injectable()
 export class SettingsService {
@@ -39,6 +43,7 @@ export class SettingsService {
         errors: { closeTime: ['يجب أن يختلف عن وقت البداية'] },
       })
     }
+    const location = dto.location && roundCoordinates(dto.location)
     const settings = await this.prisma.shopSettings.update({
       where: { id: 1 },
       data: {
@@ -53,12 +58,20 @@ export class SettingsService {
         customerReminderMinutes: dto.customerReminderMinutes,
         portalWhatsapp:
           dto.portalWhatsapp === undefined ? undefined : normalizePhone(dto.portalWhatsapp),
+        // undefined = لا تغيير، وnull = إزالة الموقع
+        latitude: location && location.latitude,
+        longitude: location && location.longitude,
       },
     })
     return this.toDto(settings)
   }
 
-  private toDto({ id: _id, updatedAt: _updatedAt, ...settings }: ShopSettings): SettingsDto {
-    return { ...settings, today: toDateString(new Date(), settings.timezone) }
+  private toDto(row: ShopSettings): SettingsDto {
+    const { id: _id, updatedAt: _updatedAt, latitude: _lat, longitude: _lng, ...settings } = row
+    return {
+      ...settings,
+      location: shopLocation(row),
+      today: toDateString(new Date(), settings.timezone),
+    }
   }
 }

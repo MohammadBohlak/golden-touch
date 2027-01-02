@@ -97,6 +97,18 @@
 - **الواجهة:** المنطق النقي في `utils/portal-inbox.ts` و`utils/announcements.ts`، والحالة في `usePortalInbox`. التفعيل في `PortalPush` (صفحة «مواعيدي»)، والإيقاف في `PortalPushStop` (آخر صفحة الإشعارات) بكتابة كلمة: قرار صاحب المشروع، فلا زر إيقاف في الواجهة الأولى.
 - **التطبيق على الإنتاج** بـ `scripts/customer-notifications-rollout.mjs` وحده **قبل** دفع الكود (`docs/CUSTOMER_NOTIFICATIONS_ROLLOUT.md`).
 
+## موقع الصالون
+
+الخطة والقرارات في `docs/SHOP_LOCATION_PLAN.md` (L1–L5). المدير يحدّد الموقع بـ GPS أو من الخريطة في الإعدادات، والزبون يرى الطريق إليه ويتحرك موضعه في `/book/location`. **الصفحة عامة بلا دخول** (قرار صاحب المشروع).
+
+- **الحفظ:** `latitude` و`longitude` في `shop_settings` (قيد `shop_settings_location`: الاثنان أو لا شيء)، ويخرجان حقلاً واحداً `location`. ولا يُحفظ قبل أن يراه المدير على الخريطة.
+- **الطريق** `POST /portal/route` (عام) من FOSSGIS عبر `ShopRouteService`: الوجهة من الإعدادات دائماً، والسقف 10 في الدقيقة **للموقع كله** (شرط الخدمة)، وبلا `CONTACT_EMAIL` ظاهر في الصفحة يُعطَّل (شرطها أيضاً).
+- **موضع الزبون لا يُحفظ ولا يُسجَّل**، ولا يدخل رابطاً ولا رسالة خطأ.
+- **Leaflet** استثناء وحيد من قاعدة المكتبات، ويُستورد في `ShopMap.client.vue` وحده. بلاطات OSM تحتاج `referrerPolicy` الخاص بها (سياسة الموقع `same-origin` تجعل خادمها يرفض)، ونسب المصدر ظاهر دائماً.
+- `permissions-policy` فيها `geolocation=(self)`: إغلاقها يعطّل الميزة بصمت. و GPS لا يعمل إلا على HTTPS أو localhost.
+- **المنطق النقي** في `utils/shop-location.ts`. لا تُقصَّر `REROUTE_AFTER_MS`: كل إعادة حساب من السقف العام.
+- **التطبيق على الإنتاج** بـ `scripts/shop-location-rollout.mjs` وحده **قبل** دفع الكود (`docs/SHOP_LOCATION_ROLLOUT.md`).
+
 ## الواجهة
 
 - **الحقول المالية/التاريخية اختيارية في `types/api.ts`** (`price?`، `visits?`…): أخفِ العنصر بشرط غياب الحقل (`v-if="b.price !== undefined"`) لا باسم الدور، واحذفه بدل تعطيله وأعد توزيع التخطيط.

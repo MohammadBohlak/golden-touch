@@ -62,7 +62,14 @@ export interface ShopSettings {
   customerBookingEnabled: boolean
   /** تذكير الزبون قبل موعده بالدقائق؛ 0 = متوقف */
   customerReminderMinutes: number
+  /** موقع الصالون؛ null = لم يُحدَّد */
+  location: Coordinates | null
   today: string
+}
+
+export interface Coordinates {
+  latitude: number
+  longitude: number
 }
 
 // ───────────────────────── بوابة الزبون ─────────────────────────
@@ -70,6 +77,22 @@ export interface ShopSettings {
 export interface PortalInfo {
   shopName: string
   enabled: boolean
+  /** null = لم يحدّده المدير */
+  location: Coordinates | null
+  /** null = رسم الطريق غير متاح (POST /portal/route ← 503) */
+  contactEmail: string | null
+}
+
+export type RouteMode = 'foot' | 'car'
+
+/** POST /portal/route */
+export interface ShopRoute {
+  /** بالأمتار */
+  distance: number
+  /** بالثواني */
+  duration: number
+  /** [خط العرض، خط الطول] من الزبون إلى الصالون */
+  points: [number, number][]
 }
 
 export type RegistrationStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED'

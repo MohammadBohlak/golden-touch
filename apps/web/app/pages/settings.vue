@@ -182,6 +182,8 @@ const onSubmit = handleSubmit(async (form) => {
           </FormField>
         </section>
 
+        <ShopLocation />
+
         <section class="flex flex-col gap-4 rounded-3xl bg-surface p-4 shadow-card">
           <h2 class="flex items-center gap-2 font-bold">
             <AppIcon name="clock" :size="18" /> ساعات الدوام

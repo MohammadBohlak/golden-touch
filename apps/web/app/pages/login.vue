@@ -127,6 +127,7 @@ const onSubmit = handleSubmit(async ({ identifier, password }) => {
           زبون جديد؟ أنشئ حساباً
         </AppButton>
         <p v-else class="text-center text-sm text-fg-muted">لا تملك حساباً؟ تواصل مع الصالون.</p>
+        <PortalLocationLink :located="Boolean(portal.data.value?.location)" class="mt-3" />
       </div>
     </ExpandTransition>
   </div>

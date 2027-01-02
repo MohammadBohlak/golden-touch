@@ -8,13 +8,16 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   Matches,
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator'
+import { CoordinatesDto } from '../../../common/dto/coordinates.dto'
 import { IsDialablePhone } from '../../../common/validators/is-dialable-phone.validator'
 import { TIME_PATTERN } from '../../../common/validators/is-date-only.validator'
 import { REMINDER_OPTIONS } from '../../customer-inbox/inbox.calc'
@@ -95,4 +98,15 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsDialablePhone({ message: 'اكتب رقم واتساب كاملاً، مثل 0991234567 أو +963991234567' })
   portalWhatsapp?: string | null
+
+  @ApiPropertyOptional({
+    type: CoordinatesDto,
+    nullable: true,
+    description: 'موقع الصالون، يراه الجميع بلا دخول. null = إزالته',
+  })
+  @IsOptional()
+  @IsObject({ message: 'موقع الصالون غير صالح' })
+  @ValidateNested()
+  @Type(() => CoordinatesDto)
+  location?: CoordinatesDto | null
 }

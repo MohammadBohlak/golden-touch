@@ -16,7 +16,7 @@ const me = (over: Partial<PortalMe> = {}): PortalMe => ({
   status: 'PENDING',
   ...over,
 })
-const info = { shopName: 'Golden Touch', enabled: true }
+const info = { shopName: 'Golden Touch', enabled: true, location: null, contactEmail: null }
 
 describe('حدود البوابة', () => {
   it('/book وما تحتها فقط — لا /bookings', () => {

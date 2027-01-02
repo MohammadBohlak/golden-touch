@@ -138,6 +138,7 @@ const env = {
   VAPID_PUBLIC_KEY: publicKey,
   VAPID_PRIVATE_KEY: privateKey,
   VAPID_SUBJECT: 'https://trial.example',
+  CONTACT_EMAIL: 'contact@trial.example',
   SEED_ADMIN_NAME: 'مدير تجريبي',
   SEED_ADMIN_EMAIL: ADMIN.email,
   SEED_ADMIN_PASSWORD: ADMIN.password,

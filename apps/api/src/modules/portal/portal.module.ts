@@ -13,6 +13,7 @@ import { PortalNotificationsController } from './portal-notifications.controller
 import { PortalController } from './portal.controller'
 import { PortalService } from './portal.service'
 import { PortalSessionService } from './portal-session.service'
+import { ShopRouteService } from './shop-route.service'
 
 /**
  * بوابة الزبون: التسجيل وجلسته، وحجزه لنفسه، وإشعاراته — docs/CUSTOMER_PORTAL_PLAN.md
@@ -34,6 +35,7 @@ import { PortalSessionService } from './portal-session.service'
     CustomerLoginService,
     CustomerPushService,
     CustomerGuard,
+    ShopRouteService,
   ],
   exports: [PortalSessionService, CustomerPushService, CustomerGuard],
 })

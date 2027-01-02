@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** شاشة الزبون المقبول: «مواعيدي» ثم الخدمة ← الوقت ← التأكيد ← تم الحجز، وزر الرجوع يعيد خطوة */
-defineProps<{ name: string }>()
+defineProps<{ name: string; located: boolean }>()
 const emit = defineEmits<{ leave: []; outdated: [] }>()
 
 const {
@@ -148,6 +148,7 @@ const deadline = computed(() =>
     </AutoHeight>
     <Collapse :open="step === 'home'" inner-class="-mx-1 px-1 pb-1">
       <div class="flex flex-col gap-4 pt-4">
+        <PortalLocationLink :located="located" />
         <PortalPush about="bookings" />
         <AppButton variant="ghost" icon="logout" class="self-center" @click="emit('leave')">
           الخروج من هذا الجهاز

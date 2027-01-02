@@ -88,6 +88,18 @@ export class AppConfig {
     return Number(this.config.get('PUSH_ALERT_MINUTES', 15))
   }
 
+  /**
+   * بريد التواصل الظاهر في صفحة الموقع: شرط خدمة المسارات المجانية، فبدونه يُعطَّل رسم الطريق بهدوء
+   * (docs/SHOP_LOCATION_PLAN.md)
+   */
+  get contactEmail(): string | undefined {
+    return this.config.get<string>('CONTACT_EMAIL')?.trim() || undefined
+  }
+
+  get routingBaseUrl(): string {
+    return this.config.get<string>('ROUTING_BASE_URL') || 'https://routing.openstreetmap.de'
+  }
+
   get cookieName(): string {
     return this.config.get<string>('COOKIE_NAME', 'token')
   }

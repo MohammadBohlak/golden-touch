@@ -101,6 +101,7 @@ describe('سطح الـ API للمشرف', () => {
       'POST /auth/logout',
       'POST /portal/login',
       'POST /portal/registrations',
+      'POST /portal/route',
     ])
   })
 

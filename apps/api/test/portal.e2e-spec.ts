@@ -11,6 +11,7 @@ process.env.DIRECT_URL = 'postgresql://e2e:e2e@127.0.0.1:1/e2e'
 process.env.KEEP_ALIVE_URL = 'http://127.0.0.1:9'
 process.env.JWT_SECRET = 'e2e-secret-e2e-secret-e2e-secret-e2e-secret'
 process.env.NODE_ENV = 'test'
+process.env.CONTACT_EMAIL = '' // لا تُقرأ من .env المحلي
 
 import { randomUUID } from 'node:crypto'
 import { INestApplication } from '@nestjs/common'
@@ -24,6 +25,8 @@ import { MAX_ACCOUNTS, PHONE_LIMIT } from '../src/modules/portal/customer-login.
 import { MAX_PENDING } from '../src/modules/portal/portal.service'
 import { MAX_SESSIONS } from '../src/modules/portal/portal-session.service'
 import { DAY_MS, PORTAL_COOKIE, SESSION_MAX_IDLE_DAYS } from '../src/modules/portal/portal.session'
+import { RequestWindow, UPSTREAM_LIMIT } from '../src/modules/portal/shop-route.calc'
+import { ShopRouteService } from '../src/modules/portal/shop-route.service'
 import { CustomerInboxPushService } from '../src/modules/customer-inbox/customer-inbox-push.service'
 import { PAGE_SIZE } from '../src/modules/customer-inbox/customer-inbox.service'
 import { CustomerNoticesService } from '../src/modules/customer-notices/customer-notices.service'
@@ -74,6 +77,8 @@ const freshDb = () => ({
     portalWhatsapp: null as string | null,
     customerBookingEnabled: true,
     customerReminderMinutes: 30,
+    latitude: null as number | null,
+    longitude: null as number | null,
     updatedAt: new Date(),
   },
   registrations: [] as any[],
@@ -842,7 +847,12 @@ describe('البوابة مغلقة', () => {
     db.settings.customerPortalEnabled = false
 
     const info = await http().get('/api/portal/info').expect(200)
-    expect(info.body).toEqual({ shopName: 'Golden Touch', enabled: false })
+    expect(info.body).toEqual({
+      shopName: 'Golden Touch',
+      enabled: false,
+      location: null,
+      contactEmail: null,
+    })
     const closed = await register({ name: 'أحمد', phone: UNKNOWN, password: SECRET }).expect(503)
     expect(closed.body.message).toMatch(/متوقف/)
     await http()
@@ -1458,6 +1468,128 @@ describe('إعدادات البوابة', () => {
   ])('يرفض %j', async (body, field) => {
     const res = await patch((await login('admin')).cookie, body).expect(400)
     expect(Object.keys(res.body.errors)).toEqual([field])
+  })
+})
+
+describe('موقع الصالون', () => {
+  // ساحتان عامتان في دمشق، لا موقع الصالون
+  const SHOP = { latitude: 33.5138, longitude: 36.2765 }
+  const VISITOR = { latitude: 33.500123, longitude: 36.292456 }
+  const OSRM = {
+    code: 'Ok',
+    routes: [
+      {
+        distance: 3127.6,
+        duration: 223.4,
+        geometry: {
+          coordinates: [
+            [36.292, 33.5],
+            [36.2765, 33.5138],
+          ],
+        },
+      },
+    ],
+  }
+  const patch = (cookie: string, body: object) =>
+    http().patch('/api/settings').set('Cookie', cookie).send(body)
+  const route = (body: object, from = `10.8.0.${ip++ & 255}`) =>
+    http().post('/api/portal/route').set('X-Forwarded-For', from).send(body)
+  let upstream: jest.SpyInstance
+  let email: jest.SpyInstance
+
+  beforeEach(() => {
+    upstream = jest
+      .spyOn(global, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify(OSRM)))
+    email = jest.spyOn(app.get(AppConfig), 'contactEmail', 'get').mockReturnValue('a@b.test')
+    // السقف العام يبدأ فارغاً في كل اختبار
+    Object.assign(app.get(ShopRouteService), { window: new RequestWindow(UPSTREAM_LIMIT) })
+  })
+  afterEach(() => jest.restoreAllMocks())
+
+  it('المدير يحفظه ويزيله، ويراه الجميع بلا دخول، والمشرف 403', async () => {
+    const admin = (await login('admin')).cookie
+    const staff = (await login('staff')).cookie
+    await patch(staff, { location: SHOP }).expect(403)
+    const saved = await patch(admin, { location: { ...SHOP, latitude: 33.51380000049 } })
+    expect(saved.status).toBe(200)
+    expect(saved.body.location).toEqual(SHOP)
+    expect(saved.body).not.toHaveProperty('latitude')
+    await patch(admin, { shopName: 'صالون' }).expect(200)
+    expect((await http().get('/api/portal/info').expect(200)).body).toEqual({
+      shopName: 'صالون',
+      enabled: true,
+      location: SHOP,
+      contactEmail: 'a@b.test',
+    })
+    expect((await patch(admin, { location: null }).expect(200)).body.location).toBeNull()
+    expect(db.settings).toMatchObject({ latitude: null, longitude: null })
+  })
+
+  it.each([
+    [{ latitude: 33.5 }, 'location.longitude'],
+    [{ latitude: 91, longitude: 36 }, 'location.latitude'],
+    [{ latitude: '33.5', longitude: 36 }, 'location.latitude'],
+    [{ latitude: null, longitude: 36 }, 'location.latitude'],
+    ['دمشق', 'location'],
+    [[33.5, 36.2], 'location'],
+  ])('يرفض الموقع %j', async (location, field) => {
+    const res = await patch((await login('admin')).cookie, { location }).expect(400)
+    expect(Object.keys(res.body.errors)).toContain(field)
+    expect(db.settings.latitude).toBeNull()
+  })
+
+  it('الطريق بلا دخول، والوجهة موقع الصالون مهما أرسل الزائر', async () => {
+    await route({ ...VISITOR, mode: 'foot' }).expect(404)
+    Object.assign(db.settings, SHOP)
+    const body = { ...VISITOR, mode: 'foot', destination: VISITOR, to: '1,1' }
+    const res = await route(body).expect(200)
+    expect(res.body).toEqual({
+      distance: 3128,
+      duration: 223,
+      points: [
+        [33.5, 36.292],
+        [33.5138, 36.2765],
+      ],
+    })
+    await route({ ...VISITOR, mode: 'car' }).expect(200)
+    const urls = upstream.mock.calls.map(([url]) => String(url))
+    expect(urls[0]).toContain('/routed-foot/route/v1/driving/36.292456,33.500123;36.2765,33.5138?')
+    expect(urls[1]).toContain('/routed-car/')
+  })
+
+  it('يرفض وسيلة أو موضعاً غير صالح، والبعيد 422 بلا طلب للخدمة', async () => {
+    Object.assign(db.settings, SHOP)
+    await route({ ...VISITOR, mode: 'plane' }).expect(400)
+    await route({ mode: 'foot' }).expect(400)
+    await route({ latitude: 48.85, longitude: 2.35, mode: 'car' }).expect(422)
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('لا طريق 422، والعطل والرد التالف وغياب البريد 503', async () => {
+    Object.assign(db.settings, SHOP)
+    const ask = () => route({ ...VISITOR, mode: 'foot' })
+    upstream.mockResolvedValueOnce(new Response('{"code":"NoRoute"}', { status: 400 }))
+    await ask().expect(422)
+    upstream.mockResolvedValueOnce(new Response('<html>', { status: 502 }))
+    await ask().expect(503)
+    upstream.mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'))
+    await ask().expect(503)
+    email.mockReturnValue(undefined)
+    upstream.mockClear()
+    await ask().expect(503)
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('سقف عام للموقع كله، وحدّ لكل عنوان', async () => {
+    Object.assign(db.settings, SHOP)
+    for (let i = 0; i < UPSTREAM_LIMIT.requests; i++) {
+      await route({ ...VISITOR, mode: 'foot' }, '10.8.9.9').expect(200)
+    }
+    await route({ ...VISITOR, mode: 'foot' }, '10.8.9.9').expect(429)
+    const busy = await route({ ...VISITOR, mode: 'foot' }).expect(503)
+    expect(busy.body.message).toMatch(/بعد دقيقة/)
+    expect(upstream).toHaveBeenCalledTimes(UPSTREAM_LIMIT.requests)
   })
 })
 

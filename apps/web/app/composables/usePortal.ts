@@ -79,6 +79,8 @@ export function usePortal() {
     view,
     shopName: computed(() => info.data.value?.shopName ?? 'Golden Touch'),
     enabled: computed(() => info.data.value?.enabled ?? false),
+    /** حدّد المدير موقع الصالون، فيظهر زره */
+    located: computed(() => Boolean(info.data.value?.location)),
     /** فشل آخر تحديث والحالة السابقة ما زالت معروضة */
     stale: computed(() => Boolean(session.error.value && me.value)),
     errorMessage: computed(() => session.errorMessage.value || info.errorMessage.value),

@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common'
 import type { ShopSettings } from '@prisma/client'
 import { normalizePhone } from '../../common/utils/phone'
+import { type Coordinates, shopLocation } from '../../common/utils/geo'
+import { AppConfig } from '../../config/app-config'
 import { PrismaService } from '../../prisma/prisma.service'
 import { StaffPushService } from '../push/staff-push.service'
 import { SettingsService } from '../settings/settings.service'
@@ -22,6 +24,15 @@ const MSG_CLOSED = 'التسجيل عبر الموقع متوقف حالياً،
 const MSG_FULL = 'لا يمكن استقبال طلبات جديدة الآن، حاول لاحقاً أو تواصل مع الصالون'
 const MSG_NOT_REJECTED = 'لا يمكن إعادة إرسال الطلب في حالته الحالية'
 
+export interface PortalInfo {
+  shopName: string
+  enabled: boolean
+  /** موقع الصالون، أو null قبل أن يحدّده المدير */
+  location: Coordinates | null
+  /** null = رسم الطريق غير متاح */
+  contactEmail: string | null
+}
+
 @Injectable()
 export class PortalService {
   constructor(
@@ -30,11 +41,17 @@ export class PortalService {
     private readonly sessions: PortalSessionService,
     private readonly logins: CustomerLoginService,
     private readonly staffPush: StaffPushService,
+    private readonly config: AppConfig,
   ) {}
 
-  async info(): Promise<{ shopName: string; enabled: boolean }> {
-    const { shopName, customerPortalEnabled } = await this.settings.get()
-    return { shopName, enabled: customerPortalEnabled }
+  async info(): Promise<PortalInfo> {
+    const settings = await this.settings.get()
+    return {
+      shopName: settings.shopName,
+      enabled: settings.customerPortalEnabled,
+      location: shopLocation(settings),
+      contactEmail: this.config.contactEmail ?? null,
+    }
   }
 
   /**

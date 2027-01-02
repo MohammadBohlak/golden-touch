@@ -84,6 +84,9 @@ model ShopSettings {
   customerBookingEnabled  Boolean  @default(false)
   /// تذكير الزبون صاحب الحساب قبل موعده بهذه الدقائق. 0 = متوقف
   customerReminderMinutes Int      @default(30)
+  /// موقع الصالون للزبائن (docs/SHOP_LOCATION_PLAN.md). الاثنان معاً أو لا شيء (قيد CHECK)
+  latitude                Float?
+  longitude               Float?
   updatedAt               DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("shop_settings")

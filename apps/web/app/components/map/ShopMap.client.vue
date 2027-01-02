@@ -11,7 +11,7 @@ import type { GeoReading } from '~/utils/shop-location'
  */
 const props = withDefaults(
   defineProps<{
-    /** null = لم يُحدَّد بعد: تبدأ الخريطة من سوريا كلها */
+    /** null = لم يُحدَّد بعد: تبدأ الخريطة من حمص */
     shop: Coordinates | null
     movable?: boolean
     visitor?: GeoReading | null
@@ -27,8 +27,9 @@ const LINK = 'target="_blank" rel="noopener"'
 /** شرط رخصة OpenStreetMap: ظاهر على الخريطة دائماً */
 const ATTRIBUTION = `© <a href="https://www.openstreetmap.org/copyright" ${LINK}>OpenStreetMap</a>`
 const SHOP_ZOOM = 16
-const COUNTRY: [number, number] = [34.9, 39.2]
-const COUNTRY_ZOOM = 6
+/** مدينة حمص وما حولها */
+const START: [number, number] = [34.7324, 36.7137]
+const START_ZOOM = 11
 const FOLLOW_ZOOM = 17
 const PADDING: [number, number] = [56, 56]
 
@@ -73,8 +74,8 @@ async function create() {
   }
   if (disposed || !box.value) return
   map = L.map(box.value, {
-    center: props.shop ? latLng(props.shop) : COUNTRY,
-    zoom: props.shop ? SHOP_ZOOM : COUNTRY_ZOOM,
+    center: props.shop ? latLng(props.shop) : START,
+    zoom: props.shop ? SHOP_ZOOM : START_ZOOM,
     zoomControl: false, // أزرارنا 44px
     scrollWheelZoom: false, // العجلة تمرّر الصفحة
     doubleClickZoom: !props.movable, // النقر هنا يضع الدبوس
